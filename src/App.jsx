@@ -350,7 +350,7 @@ function App() {
     if(cleanTelegram&&!/^[A-Za-z0-9_]{5,32}$/.test(cleanTelegram)){notify('Telegram username: 5–32 символа, латиница, цифры и _.');return}
     setUploading(true)
     let nextAvatar=avatarUrl
-    if(avatarFile){let cropped;try{cropped=await makeCroppedAvatar(avatarFile)}catch{notify('Не удалось обработать изображение.');setUploading(false);return}nextAvatar=await uploadToR2(cropped||avatarFile)}
+    if(avatarFile){let cropped;try{cropped=await makeCroppedAvatar(avatarFile)}catch{notify('Не удалось обработать изображение.');setUploading(false);return}try{nextAvatar=await uploadToR2(cropped||avatarFile)}catch(error){notify(error?.message||'Не удалось загрузить аватар.');setUploading(false);return}}
     const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
     if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
     setUploading(false)
