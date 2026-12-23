@@ -100,17 +100,18 @@ function VoiceMessage({message,own}) {
   </div>
 }
 
-function MessageBubble({message,own,onReply,onSeen}) {
+function MessageBubble({message,own,onReply,onSeen,allMessages}) {
   const [menu,setMenu]=useState(false)
   useEffect(()=>{if(!own && message.id) onSeen?.(message.id)},[message.id,own])
   const file=message.file_url
+  const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
   return <div className={`message-row ${own?'mine':'theirs'}`}>
     {!own && <Avatar name={message.username} src={message.avatar_url} size="sm"/>}
     <div className="message-content">
       {!own && <div className="message-author">{message.username}</div>}
       <div className="bubble-wrap">
         <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
-          {message.reply_to && <div className="reply-quote"><span>{message.reply_username || 'Ответ'}</span><p>{message.reply_text || 'Сообщение'}</p></div>}
+          {message.reply_to && <div className="reply-quote"><span>{replied?.username || 'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
           {message.kind==='voice' ? <VoiceMessage message={message} own={own}/> :
             message.kind==='image' ? <a href={file} target="_blank" rel="noreferrer" className="image-attachment"><img src={file} alt={message.file_name||'Изображение'}/></a> :
             message.kind==='video' ? <video className="video-attachment" src={file} controls/> :
@@ -155,6 +156,7 @@ function App() {
   const avatarRef=useRef(null)
   const mediaRef=useRef(null)
   const recorderRef=useRef(null)
+  const recordWaveRef=useRef([])
   const chunksRef=useRef([])
   const streamRef=useRef(null)
   const audioContextRef=useRef(null)
@@ -184,6 +186,7 @@ function App() {
           if(data)setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||'user',avatar_url:data.profiles?.avatar_url}])
         }
       })
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'messages'},payload=>setMessages(prev=>prev.map(m=>m.id===payload.new.id?{...m,...payload.new}:m)))
       .on('presence',{event:'sync'},()=>setOnline(Object.keys(channel.presenceState()).length))
       .subscribe(async status=>{if(status==='SUBSCRIBED')await channel.track({online_at:new Date().toISOString()})})
     return()=>{if(channel)supabase.removeChannel(channel)}
@@ -228,7 +231,7 @@ function App() {
       const source=ctx.createMediaStreamSource(stream), analyser=ctx.createAnalyser()
       analyser.fftSize=128;source.connect(analyser)
       const data=new Uint8Array(analyser.frequencyBinCount)
-      const draw=()=>{analyser.getByteFrequencyData(data);setRecordWave(prev=>[...prev.slice(-55),Math.max(4,Math.round(data.reduce((a,b)=>a+b,0)/data.length/2.7))]);rafRef.current=requestAnimationFrame(draw)}
+      const draw=()=>{analyser.getByteFrequencyData(data);const next=[...recordWaveRef.current.slice(-55),Math.max(4,Math.round(data.reduce((a,b)=>a+b,0)/data.length/2.7))];recordWaveRef.current=next;setRecordWave(next);rafRef.current=requestAnimationFrame(draw)}
       draw()
       recorder.ondataavailable=e=>{if(e.data.size)chunksRef.current.push(e.data)}
       recorder.onstop=async()=>{
@@ -239,9 +242,9 @@ function App() {
           const path=`${session.user.id}/voice-${Date.now()}.webm`
           const {error}=await supabase.storage.from('chat-files').upload(path,file)
           if(error)notify(error.message)
-          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:recordWave})}
+          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:recordWaveRef.current})}
         }
-        setRecording(false);setLocked(false);setRecordTime(0);setRecordWave([])
+        setRecording(false);setLocked(false);setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
       }
       recordStart.current=Date.now();recorder.start(200);setRecording(true);setLocked(false)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
@@ -251,7 +254,7 @@ function App() {
   const stopRecording=(discard=false)=>{
     const rec=recorderRef.current;if(!rec||rec.state==='inactive')return
     clearInterval(rec._timer)
-    if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);setRecordTime(0)}
+    if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);recordWaveRef.current=[];setRecordTime(0)}
     rec.stop()
   }
   const pointerDown=async(e)=>{if(draft.trim())return;startY.current=e.clientY;await startRecording()}
@@ -259,6 +262,7 @@ function App() {
   const pointerUp=()=>{if(recording&&!locked)stopRecording(false)}
   const saveProfile=async()=>{
     if(!supabase||!session)return
+    if(!/^[a-zA-Z0-9_]{3,24}$/.test(profileName)){notify('Логин: 3–24 символа, латиница, цифры и _.');return}
     setUploading(true)
     let nextAvatar=avatarUrl
     if(avatarFile){const path=`${session.user.id}/avatar-${Date.now()}`;const {error}=await supabase.storage.from('avatars').upload(path,avatarFile,{upsert:true,contentType:avatarFile.type});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
@@ -290,7 +294,7 @@ function App() {
       <div className="chat-scroll" onClick={()=>setPickerOpen(false)}>
         <div className="day-divider"><span>СЕГОДНЯ</span></div>
         <div className="welcome-note"><div className="welcome-icon"><Sparkles size={16}/></div><div><b>Добро пожаловать в Vrlss</b><p>Здесь начинается новый разговор. Будь собой.</p></div></div>
-        {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen}/>)}
+        {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen} allMessages={messages}/>)}
         <div ref={bottomRef}/>
       </div>
       {replyTarget&&<div className="reply-composer"><div><b>Ответ для {replyTarget.username}</b><span>{replyTarget.content||'Голосовое или вложение'}</span></div><button className="plain-icon" onClick={()=>setReply(null)}><X size={17}/></button></div>}
@@ -306,7 +310,7 @@ function App() {
             {pickerOpen&&<div className="attach-menu"><button onClick={()=>{fileRef.current?.click();setPickerOpen(false)}}><Paperclip size={17}/><span><b>Файл</b><small>Любой формат</small></span></button><button onClick={()=>{mediaRef.current?.click();setPickerOpen(false)}}><ImageIcon size={17}/><span><b>Фото и видео</b><small>Из галереи или файлов</small></span></button></div>}
           </div>
           <input ref={fileRef} type="file" hidden onChange={e=>uploadAndSend(e.target.files?.[0])}/>
-          <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>Array.from(e.target.files||[]).forEach(uploadAndSend)}/>
+          <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>Array.from(e.target.files||[]).reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}/>
           <textarea ref={inputRef} rows="1" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}}} placeholder={uploading?'Загружаем файл…':'Напиши сообщение…'}/>
           <div className="composer-end">{draft.trim()?<button className="send-button" onClick={()=>sendMessage()} disabled={sending||uploading}><Send size={17}/></button>:<button className="mic-button" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} title="Удерживай для записи"><Mic size={19}/></button>}</div>
         </div>}
