@@ -279,17 +279,26 @@ function App() {
       draw()
       recorder.ondataavailable=e=>{if(e.data.size)chunksRef.current.push(e.data)}
       recorder.onstop=async()=>{
-        cancelAnimationFrame(rafRef.current);stream.getTracks().forEach(t=>t.stop());ctx.close()
+        cancelAnimationFrame(rafRef.current);stream.getTracks().forEach(t=>t.stop())
+        try{await ctx.close()}catch{}
         const blob=new Blob(chunksRef.current,{type:recorder.mimeType||'audio/webm'})
+        const duration=Math.max(1,Math.round((Date.now()-recordStart.current)/1000))
+        const waveform=compressWaveform(recordWaveRef.current,48)
+        setRecording(false);setLocked(false);lockedRef.current=false;recordPressActive.current=false;setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
         if(blob.size>0){
           const extension=blob.type.includes('mp4')?'m4a':'webm'
-          const file=new File([blob],`voice-${Date.now()}.${extension}`,{type:blob.type})
-          const path=`${session.user.id}/voice-${Date.now()}.${extension}`
-          const {error}=await supabase.storage.from('chat-files').upload(path,file)
-          if(error)notify(error.message)
-          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:compressWaveform(recordWaveRef.current,48)})}
+          const file=new File([blob],'voice-'+Date.now()+'.'+extension,{type:blob.type})
+          const path=session.user.id+'/voice-'+Date.now()+'.'+extension
+          setUploading(true)
+          try{
+            const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false,contentType:blob.type})
+            if(error)throw error
+            const {data}=supabase.storage.from('chat-files').getPublicUrl(path)
+            await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration,waveform})
+          }catch(error){notify(error?.message||'Не удалось отправить голосовое сообщение.')}
+          finally{setUploading(false)}
         }
-        setRecording(false);setLocked(false);lockedRef.current=false;recordPressActive.current=false;setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
+        chunksRef.current=[]
       }
       recordStart.current=Date.now();lastWaveSample.current=0;recorder.start(200);setRecording(true);setLocked(lockedRef.current)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
@@ -374,7 +383,7 @@ function App() {
           <input ref={fileRef} type="file" multiple hidden onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';files.reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}}/>
           <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';files.reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}}/>
           <textarea ref={inputRef} rows="1" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}}} placeholder={uploading?'Загружаем файл…':'Напиши сообщение…'}/>
-          <div className="composer-end">{draft.trim()?<button className="send-button" onClick={()=>sendMessage()} disabled={sending||uploading}><Send size={17}/></button>:<button className="mic-button" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} title="Удерживай для записи"><Mic size={19}/></button>}</div>
+          <div className="composer-end">{draft.trim()?<button className="send-button" onClick={()=>sendMessage()} disabled={sending||uploading}><Send size={17}/></button>:<button className="mic-button" disabled={uploading||sending} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} title="Удерживай для записи"><Mic size={19}/></button>}</div>
         </div>}
         <div className="composer-hint">{recording?'':<> <span>Enter</span> отправить <i>·</i> <span>Shift + Enter</span> новая строка</>}</div>
       </footer>
