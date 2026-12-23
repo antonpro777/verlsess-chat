@@ -243,7 +243,7 @@ function App() {
     if(kind==='text'&&!content.trim())return
     setSending(true)
     const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
-    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles:user_id(username,name,avatar_url)').single()
+    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles(username,name,avatar_url)').single()
     if(error)notify(error.message)
     else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',display_name:data.profiles?.name||profile?.name||'',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
     setSending(false)
