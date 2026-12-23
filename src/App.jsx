@@ -253,6 +253,28 @@ function App() {
     }catch(error){notify(error?.message||'Не удалось отправить сообщение.')}
     finally{sendingRef.current=false;setSending(false)}
   }
+  const uploadToR2=async(file,fallbackBucket='chat-files')=>{
+    const {data:{session:currentSession}}=await supabase.auth.getSession()
+    if(!currentSession?.access_token)throw new Error('Сессия истекла. Войди в аккаунт снова.')
+    const response=await fetch('/api/r2-upload',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${currentSession.access_token}`},
+      body:JSON.stringify({fileName:file.name,contentType:file.type||'application/octet-stream',size:file.size})
+    })
+    const payload=await response.json().catch(()=>({}))
+    // Until R2 credentials are configured in Vercel, keep uploads working via the existing bucket.
+    if(response.status===503){
+      const safeName=file.name.replace(/[^\\w.-]/g,'_')||'upload'
+      const path=`${session.user.id}/${Date.now()}-${safeName}`
+      const {error}=await supabase.storage.from(fallbackBucket).upload(path,file,{upsert:false,contentType:file.type||undefined})
+      if(error)throw error
+      return supabase.storage.from(fallbackBucket).getPublicUrl(path).data.publicUrl
+    }
+    if(!response.ok)throw new Error(payload.error||'Не удалось подготовить загрузку файла.')
+    const uploaded=await fetch(payload.uploadUrl,{method:'PUT',headers:{'Content-Type':file.type||'application/octet-stream'},body:file})
+    if(!uploaded.ok)throw new Error('Cloudflare R2 отклонил загрузку. Проверьте CORS и настройки бакета.')
+    return payload.publicUrl
+  }
   const uploadAndSend=async(file)=>{
     if(!file||!supabase||!session)return
     if(file.size>50*1024*1024){notify('Файл больше 50 МБ.');return}
@@ -260,11 +282,9 @@ function App() {
     const path=`${session.user.id}/${Date.now()}-${safeName}`
     setUploading(true)
     try{
-      const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false,contentType:file.type||undefined})
-      if(error)throw error
-      const {data:publicData}=supabase.storage.from('chat-files').getPublicUrl(path)
+      const publicUrl=await uploadToR2(file)
       const kind=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file'
-      await sendMessage('',kind,{file_url:publicData.publicUrl,file_name:file.name,file_size:file.size})
+      await sendMessage('',kind,{file_url:publicUrl,file_name:file.name,file_size:file.size})
     }catch(error){notify(error?.message||'Не удалось загрузить файл.')}
     finally{setUploading(false)}
   }
@@ -296,10 +316,8 @@ function App() {
           const path=session.user.id+'/voice-'+Date.now()+'.'+extension
           setUploading(true)
           try{
-            const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false,contentType:blob.type})
-            if(error)throw error
-            const {data}=supabase.storage.from('chat-files').getPublicUrl(path)
-            await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration,waveform})
+            const publicUrl=await uploadToR2(file)
+            await sendMessage('', 'voice',{file_url:publicUrl,file_name:file.name,file_size:file.size,duration,waveform})
           }catch(error){notify(error?.message||'Не удалось отправить голосовое сообщение.')}
           finally{setUploading(false)}
         }
@@ -340,7 +358,7 @@ function App() {
     if(cleanTelegram&&!/^[A-Za-z0-9_]{5,32}$/.test(cleanTelegram)){notify('Telegram username: 5–32 символа, латиница, цифры и _.');return}
     setUploading(true)
     let nextAvatar=avatarUrl
-    if(avatarFile){let cropped;try{cropped=await makeCroppedAvatar(avatarFile)}catch{notify('Не удалось обработать изображение.');setUploading(false);return}const path=`${session.user.id}/avatar-${Date.now()}.jpg`;const {error}=await supabase.storage.from('avatars').upload(path,cropped||avatarFile,{upsert:false,contentType:'image/jpeg'});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
+    if(avatarFile){let cropped;try{cropped=await makeCroppedAvatar(avatarFile)}catch{notify('Не удалось обработать изображение.');setUploading(false);return}try{nextAvatar=await uploadToR2(cropped||avatarFile,'avatars')}catch(error){notify(error?.message||'Не удалось загрузить аватар.');setUploading(false);return}}
     const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
     if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
     setUploading(false)
