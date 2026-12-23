@@ -26,3 +26,20 @@ npm install
 cp .env.example .env.local
 npm run dev
 ```
+
+## Cloudflare R2 media storage
+
+Chat attachments, voice messages and profile avatars are uploaded to Cloudflare R2. Supabase stores only message/profile metadata and the public media URL.
+
+Configure these **server-side Vercel environment variables** (do not add the R2 secrets to any `VITE_*` variable):
+- `R2_ACCOUNT_ID`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+- `R2_BUCKET` (for example `vrlss-media`)
+- `R2_PUBLIC_URL` (the public base URL for that bucket, without a trailing slash)
+
+The API route also uses the existing `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` values server-side to validate the signed-in user before issuing an upload URL.
+
+Create the R2 bucket, enable its public custom domain, and configure bucket CORS to allow the Vrlss production domain and local development origin for `PUT` requests with the `Content-Type` header. The browser uploads directly to R2 using a short-lived signed URL; the R2 secret keys remain on the server.
+
+After setting the variables, redeploy Vrlss. Existing Supabase-hosted media URLs are not migrated automatically; this change affects new uploads.
