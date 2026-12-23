@@ -32,8 +32,8 @@ function AuthScreen({onAuth}) {
   const [error,setError] = useState('')
   const [showPass,setShowPass] = useState(false)
   const checks = useMemo(()=>({
-    length:password.length>=8, upper:/[A-ZА-Я]/.test(password), lower:/[a-zа-я]/.test(password),
-    number:/\d/.test(password), symbol:/[^A-Za-zА-Яа-я0-9]/.test(password)
+    length:password.length>=8, upper:/[A-Z]/.test(password), lower:/[a-z]/.test(password),
+    number:/\d/.test(password)
   }),[password])
   const score = Object.values(checks).filter(Boolean).length
   const validName = /^[a-zA-Z0-9_]{3,24}$/.test(username)
@@ -45,7 +45,7 @@ function AuthScreen({onAuth}) {
     if (!validName) { setError('Юзернейм: 3–24 символа, латиница, цифры и _.'); return }
     if (mode==='signup' && !displayName.trim()) { setError('Укажи своё имя.'); return }
     if (mode==='signup' && !validTelegram) { setError('Telegram username: 5–32 символа, латиница, цифры и _.'); return }
-    if (mode==='signup' && (score<5 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
+    if (mode==='signup' && (score<4 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
     setBusy(true)
     try {
       const email=internalEmail(username)
@@ -70,8 +70,8 @@ function AuthScreen({onAuth}) {
         {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
-          <div className="strength"><div className="strength-bars">{[1,2,3,4,5].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
-          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра'],['symbol','Спецсимвол']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
+          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная латинская'],['lower','Строчная латинская'],['number','Цифра']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
           <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
         </>}
         {error && <div className="form-error">{error}</div>}
@@ -188,6 +188,7 @@ function App() {
   const recordStart=useRef(0)
   const lastWaveSample=useRef(0)
   const recordPressActive=useRef(false)
+  const lockedRef=useRef(false)
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
   useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
   useEffect(()=>{const open=e=>setLightbox(e.detail);window.addEventListener('vrlss:lightbox',open);return()=>window.removeEventListener('vrlss:lightbox',open)},[])
@@ -285,6 +286,7 @@ function App() {
       recordStart.current=Date.now();lastWaveSample.current=0;recorder.start(200);setRecording(true);setLocked(false)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
       recorderRef.current._timer=timer
+      if(!recordPressActive.current&&!lockedRef.current)window.setTimeout(()=>stopRecording(false),0)
     }catch{recordPressActive.current=false;notify('Разреши доступ к микрофону в браузере.')}
   }
   const stopRecording=(discard=false)=>{
@@ -293,10 +295,21 @@ function App() {
     if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);recordWaveRef.current=[];setRecordTime(0)}
     rec.stop()
   }
-  const pointerDown=async(e)=>{if(draft.trim())return;e.preventDefault();recordPressActive.current=true;startY.current=e.clientY;await startRecording()}
-  const pointerMove=(e)=>{if(!recording||locked)return;const delta=startY.current-e.clientY;if(delta>75)setLocked(true)}
-  const pointerUp=()=>{recordPressActive.current=false;if(recording&&!locked)stopRecording(false)}
+  const pointerDown=async(e)=>{if(draft.trim())return;e.preventDefault();recordPressActive.current=true;lockedRef.current=false;startY.current=e.clientY;e.currentTarget.setPointerCapture?.(e.pointerId);await startRecording()}
+  const pointerMove=(e)=>{if(!recordPressActive.current||lockedRef.current)return;const delta=startY.current-e.clientY;if(delta>75){lockedRef.current=true;setLocked(true)}}
+  const pointerUp=()=>{recordPressActive.current=false;if(recording&&!lockedRef.current)stopRecording(false)}
   useEffect(()=>{if(!recording)return;const move=e=>pointerMove(e);const up=()=>pointerUp();window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);return()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up)}},[recording,locked])
+  const makeCroppedAvatar=async(file)=>{
+    if(!file)return null
+    const bitmap=await createImageBitmap(file)
+    const side=Math.min(bitmap.width,bitmap.height)/cropZoom
+    const sx=(bitmap.width-side)*(cropOffset.x/100)
+    const sy=(bitmap.height-side)*(cropOffset.y/100)
+    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(bitmap,sx,sy,side,side,0,0,512,512);bitmap.close?.()
+    return await new Promise(resolve=>canvas.toBlob(blob=>resolve(blob?new File([blob],'vrlss-avatar.jpg',{type:'image/jpeg'}):file),'image/jpeg',.9))
+  }
   const saveProfile=async()=>{
     if(!supabase||!session)return
     if(!displayName.trim()){notify('Укажи своё имя.');return}
@@ -305,7 +318,7 @@ function App() {
     if(cleanTelegram&&!/^[A-Za-z0-9_]{5,32}$/.test(cleanTelegram)){notify('Telegram username: 5–32 символа, латиница, цифры и _.');return}
     setUploading(true)
     let nextAvatar=avatarUrl
-    if(avatarFile){const path=`${session.user.id}/avatar-${Date.now()}`;const {error}=await supabase.storage.from('avatars').upload(path,avatarFile,{upsert:true,contentType:avatarFile.type});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
+    if(avatarFile){let cropped;try{cropped=await makeCroppedAvatar(avatarFile)}catch{notify('Не удалось обработать изображение.');setUploading(false);return}const path=`${session.user.id}/avatar-${Date.now()}.jpg`;const {error}=await supabase.storage.from('avatars').upload(path,cropped||avatarFile,{upsert:false,contentType:'image/jpeg'});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
     const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
     if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
     setUploading(false)
