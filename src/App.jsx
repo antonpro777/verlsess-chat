@@ -286,9 +286,9 @@ function App() {
           if(error)notify(error.message)
           else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:compressWaveform(recordWaveRef.current,48)})}
         }
-        setRecording(false);setLocked(false);setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
+        setRecording(false);setLocked(false);lockedRef.current=false;recordPressActive.current=false;setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
       }
-      recordStart.current=Date.now();lastWaveSample.current=0;recorder.start(200);setRecording(true);setLocked(false)
+      recordStart.current=Date.now();lastWaveSample.current=0;recorder.start(200);setRecording(true);setLocked(lockedRef.current)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
       recorderRef.current._timer=timer
       if(!recordPressActive.current&&!lockedRef.current)window.setTimeout(()=>stopRecording(false),0)
@@ -297,7 +297,7 @@ function App() {
   const stopRecording=(discard=false)=>{
     const rec=recorderRef.current;if(!rec||rec.state==='inactive')return
     clearInterval(rec._timer)
-    if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);recordWaveRef.current=[];setRecordTime(0)}
+    if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);lockedRef.current=false;recordPressActive.current=false;setRecordWave([]);recordWaveRef.current=[];setRecordTime(0)}
     rec.stop()
   }
   const pointerDown=async(e)=>{if(draft.trim())return;e.preventDefault();recordPressActive.current=true;lockedRef.current=false;startY.current=e.clientY;e.currentTarget.setPointerCapture?.(e.pointerId);await startRecording()}
