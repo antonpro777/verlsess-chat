@@ -42,6 +42,8 @@ create table if not exists public.message_views (
 create index if not exists messages_created_at_idx on public.messages(created_at desc);
 create index if not exists messages_user_id_idx on public.messages(user_id);
 create index if not exists message_views_message_idx on public.message_views(message_id);
+create index if not exists message_views_user_id_idx on public.message_views(user_id);
+create index if not exists messages_reply_to_idx on public.messages(reply_to);
 
 create or replace function public.increment_message_views()
 returns trigger language plpgsql security definer set search_path = ''
@@ -116,7 +118,7 @@ grant select, insert, delete on public.message_views to authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values
- ('chat-files','chat-files',true,52428800,array['image/*','video/*','audio/*','application/pdf','text/plain','application/zip','application/octet-stream']),
+ ('chat-files','chat-files',true,52428800,null),
  ('avatars','avatars',true,5242880,array['image/*'])
 on conflict (id) do update set public=excluded.public,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
 
