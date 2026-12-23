@@ -38,7 +38,7 @@ create index if not exists messages_user_id_idx on public.messages(user_id);
 create index if not exists message_views_message_idx on public.message_views(message_id);
 
 create or replace function public.increment_message_views()
-returns trigger language plpgsql security invoker set search_path = ''
+returns trigger language plpgsql security definer set search_path = ''
 as $
 begin
   update public.messages set views_count = views_count + 1 where id = new.message_id;
@@ -48,6 +48,7 @@ $;
 drop trigger if exists message_view_count_increment on public.message_views;
 create trigger message_view_count_increment after insert on public.message_views
 for each row execute procedure public.increment_message_views();
+revoke all on function public.increment_message_views() from public, anon, authenticated;
 
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = ''
