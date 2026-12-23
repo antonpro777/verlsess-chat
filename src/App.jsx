@@ -70,7 +70,7 @@ function AuthScreen({onAuth}) {
         {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
-          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<3?'Неплохой':score===4?'Надёжный':'Средний'} пароль</span></div>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<2?'Слабый':score<4?'Средний':'Надёжный'} пароль</span></div>
           <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная латинская'],['lower','Строчная латинская'],['number','Цифра']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
           <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
         </>}
@@ -111,7 +111,7 @@ function VoiceMessage({message,own}) {
 
 function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShowViewers,showViewers}) {
   const messageRef=useRef(null)
-  const downloadFile=async(e)=>{e.preventDefault();try{const response=await fetch(message.file_url);if(!response.ok)throw new Error('download');const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=message.file_name||'vrlss-file';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url)}catch{window.open(message.file_url,'_blank','noopener,noreferrer')}}
+  const downloadFile=async(e)=>{e.preventDefault();try{const response=await fetch(message.file_url);if(!response.ok)throw new Error('download');const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=message.file_name||'vrlss-file';document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch{window.open(message.file_url,'_blank','noopener,noreferrer')}}
   useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRect.height>=Math.min(80,entry.boundingClientRect.height*.5))){onSeen?.(message.id);observer.disconnect()}},{threshold:[0,.25,.5]});observer.observe(node);return()=>observer.disconnect()},[message.id,own])
   const file=message.file_url
   const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
@@ -147,6 +147,7 @@ function App() {
   const [draft,setDraft]=useState('')
   const [reply,setReply]=useState(null)
   const [sending,setSending]=useState(false)
+  const sendingRef=useRef(false)
   const [settings,setSettings]=useState(false)
   const [profileName,setProfileName]=useState('')
   const [displayName,setDisplayName]=useState('')
@@ -239,14 +240,18 @@ function App() {
     if(!error&&data&&!viewers[id]?.some(v=>v.user_id===session.user.id))setViewers(prev=>({...prev,[id]:[...(prev[id]||[]),{user_id:session.user.id,username, name:displayName,avatar_url:avatarUrl,viewed_at:data.viewed_at}]}))
   }
   const sendMessage=async(content=draft,kind='text',extra={})=>{
-    if(!supabase||!session||sending)return
+    if(!supabase||!session||sendingRef.current)return
     if(kind==='text'&&!content.trim())return
+    sendingRef.current=true
     setSending(true)
-    const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
-    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles(username,name,avatar_url)').single()
-    if(error)notify(error.message)
-    else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',display_name:data.profiles?.name||profile?.name||'',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
-    setSending(false)
+    try{
+      const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
+      const {data,error}=await supabase.from('messages').insert(row).select('*, profiles(username,name,avatar_url)').single()
+      if(error)throw error
+      setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||profile?.username||'user',display_name:data.profiles?.name||profile?.name||'',avatar_url:data.profiles?.avatar_url||avatarUrl}])
+      setDraft('');setReply(null);setPickerOpen(false)
+    }catch(error){notify(error?.message||'Не удалось отправить сообщение.')}
+    finally{sendingRef.current=false;setSending(false)}
   }
   const uploadAndSend=async(file)=>{
     if(!file||!supabase||!session)return
