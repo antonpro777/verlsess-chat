@@ -110,7 +110,7 @@ function VoiceMessage({message,own}) {
 
 function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShowViewers,showViewers}) {
   const messageRef=useRef(null)
-  useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.6)){onSeen?.(message.id);observer.disconnect()}},{threshold:[.6]});observer.observe(node);return()=>observer.disconnect()},[message.id,own,onSeen])
+  useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.6)){onSeen?.(message.id);observer.disconnect()}},{threshold:[.6]});observer.observe(node);return()=>observer.disconnect()},[message.id,own])
   const file=message.file_url
   const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
   return <div ref={messageRef} className={`message-row ${own?'mine':'theirs'}`}>
@@ -160,6 +160,7 @@ function App() {
   const [recordWave,setRecordWave]=useState([])
   const [mobileMenu,setMobileMenu]=useState(false)
   const [toast,setToast]=useState('')
+  const [draggingFiles,setDraggingFiles]=useState(false)
   const [search,setSearch]=useState('')
   const [pickerOpen,setPickerOpen]=useState(false)
   const [lightbox,setLightbox]=useState(null)
@@ -184,7 +185,7 @@ function App() {
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
   useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
   useEffect(()=>{const open=e=>setLightbox(e.detail);window.addEventListener('vrlss:lightbox',open);return()=>window.removeEventListener('vrlss:lightbox',open)},[])
-  useEffect(()=>{if(!session||!search.trim()){setMemberResults([]);return}let active=true;const timer=setTimeout(async()=>{const q=search.trim().replace(/^@/,'');if(q.length<2)return;const {data}=await supabase.from('profiles').select('id,name,username,avatar_url,last_seen').or(`username.ilike.%${q}%,name.ilike.%${q}%`).neq('id',session.user.id).limit(8);if(active)setMemberResults(data||[])},220);return()=>{active=false;clearTimeout(timer)}},[search,session])
+  useEffect(()=>{if(!session||!search.trim()){setMemberResults([]);return}let active=true;const timer=setTimeout(async()=>{const q=search.trim().replace(/^@/,'').replace(/[^a-zA-Z0-9_ ]/g,'').trim();if(q.length<2)return;const {data}=await supabase.from('profiles').select('id,name,username,avatar_url,last_seen').or(`username.ilike.%${q}%,name.ilike.%${q}%`).neq('id',session.user.id).limit(8);if(active)setMemberResults(data||[])},220);return()=>{active=false;clearTimeout(timer)}},[search,session])
 
   const notify=useCallback((text)=>{setToast(text);window.setTimeout(()=>setToast(''),2600)},[])
   const handleAuth=(nextSession,isNew=false)=>{setSession(nextSession);if(isNew){setWelcome(true);window.setTimeout(()=>setWelcome(false),2100)}}
@@ -198,8 +199,8 @@ function App() {
       if(profileData){setProfile(profileData);setProfileName(profileData.username);setDisplayName(profileData.name||'');setTelegramUsername(profileData.telegram_username||'');setAvatarUrl(profileData.avatar_url||'')}
       const {data}=await supabase.from('messages').select('*, profiles: user_id(username,name,avatar_url)').order('created_at',{ascending:true}).limit(150)
       if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',display_name:m.profiles?.name||'',avatar_url:m.profiles?.avatar_url})))
-      const {data:seenRows}=await supabase.from('message_views').select('message_id,user_id,viewed_at,profiles:user_id(username,name,avatar_url)').in('message_id',(data||[]).map(m=>m.id))
-      if(seenRows){const grouped={};for(const row of seenRows){(grouped[row.message_id]||= []).push({...row.profiles,user_id:row.user_id,viewed_at:row.viewed_at})}setViewers(grouped)}
+      const messageIds=(data||[]).map(m=>m.id)
+      if(messageIds.length){const {data:seenRows}=await supabase.from('message_views').select('message_id,user_id,viewed_at,profiles:user_id(username,name,avatar_url)').in('message_id',messageIds);if(seenRows){const grouped={};for(const row of seenRows){(grouped[row.message_id]||= []).push({...row.profiles,user_id:row.user_id,viewed_at:row.viewed_at})}setViewers(grouped)}}
       const {count}=await supabase.from('profiles').select('*',{count:'exact',head:true});setTotal(count||0)
     }
     load()
@@ -300,11 +301,11 @@ function App() {
     setUploading(false)
   }
   const signOut=async()=>{await supabase?.auth.signOut();setSession(null);setProfile(null)}
-  const handleDrop=(e)=>{e.preventDefault();const f=e.dataTransfer.files?.[0];if(f)uploadAndSend(f)}
+  const handleDrop=(e)=>{e.preventDefault();setDraggingFiles(false);const files=Array.from(e.dataTransfer.files||[]);files.reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}
   if(!session)return <AuthScreen onAuth={handleAuth}/>
   const username=profile?.username||session.user.user_metadata?.username||'user'
   const filtered=messages.filter(m=>!search||m.content?.toLowerCase().includes(search.toLowerCase())||m.username?.toLowerCase().includes(search.toLowerCase())||m.display_name?.toLowerCase().includes(search.toLowerCase()))
-  return <main className={`app-shell theme-${theme}`} onDragOver={e=>e.preventDefault()} onDrop={handleDrop}>
+  return <main className={`app-shell theme-${theme}`} onDragEnter={e=>{e.preventDefault();setDraggingFiles(true)}} onDragOver={e=>e.preventDefault()} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDraggingFiles(false)}} onDrop={handleDrop}>
     {welcome&&<div className="welcome-splash"><div className="welcome-splash-mark"><MessageCircle size={31}/><i/></div><b>Добро пожаловать</b><span>Теперь ты в Vrlss</span></div>}
     <aside className={`sidebar ${mobileMenu?'sidebar-open':''}`}>
       <div className="sidebar-brand"><div className="brand-mark small"><span/><span/><span/></div><b>vrlss</b><button className="plain-icon mobile-only" onClick={()=>setMobileMenu(false)}><X/></button></div>
@@ -362,7 +363,7 @@ function App() {
     {lightbox&&<div className="image-lightbox" onClick={()=>setLightbox(null)}><button className="plain-icon" onClick={()=>setLightbox(null)}><X/></button><img src={lightbox} alt="Просмотр изображения"/></div>}
     {selectedMember&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedMember(null)}}><section className="member-card"><button className="plain-icon member-close" onClick={()=>setSelectedMember(null)}><X/></button><Avatar src={selectedMember.avatar_url} name={selectedMember.name||selectedMember.username} size="lg"/><h3>{selectedMember.name||selectedMember.username}</h3><p>@{selectedMember.username}</p><small>Участник Vrlss</small></section></div>}
     {toast&&<div className="toast"><CircleHelp size={15}/>{toast}</div>}
-    <div className="drop-overlay" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>
+    {draggingFiles&&<div className="drop-overlay visible" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>}
   </main>
 }
 export default App
