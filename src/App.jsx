@@ -12,6 +12,7 @@ const initials = (name='?') => name.slice(0,2).toUpperCase()
 const formatTime = (date) => new Date(date).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
 const formatDuration = (s=0) => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`
 const waves = (seed=1,count=38) => Array.from({length:count},(_,i)=>Math.max(4,Math.round((Math.sin((i+seed)*1.71)*.5+.5)*27 + (Math.cos((i+seed)*.39)*.5+.5)*20)))
+const compressWaveform = (samples,count=48) => {if(!samples?.length)return waves(3,count);return Array.from({length:count},(_,i)=>{const start=Math.floor(i*samples.length/count),end=Math.max(start+1,Math.floor((i+1)*samples.length/count));const slice=samples.slice(start,end);return Math.max(4,Math.round(slice.reduce((sum,n)=>sum+n,0)/slice.length))})}
 
 function Avatar({src,name='V',size='md',online=false}) {
   return <span className={`avatar avatar-${size}`}>
@@ -184,6 +185,7 @@ function App() {
   const rafRef=useRef(null)
   const startY=useRef(0)
   const recordStart=useRef(0)
+  const lastWaveSample=useRef(0)
   const recordPressActive=useRef(false)
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
   useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
@@ -262,7 +264,7 @@ function App() {
       const source=ctx.createMediaStreamSource(stream), analyser=ctx.createAnalyser()
       analyser.fftSize=128;source.connect(analyser)
       const data=new Uint8Array(analyser.frequencyBinCount)
-      const draw=()=>{analyser.getByteFrequencyData(data);const next=[...recordWaveRef.current.slice(-55),Math.max(4,Math.round(data.reduce((a,b)=>a+b,0)/data.length/2.7))];recordWaveRef.current=next;setRecordWave(next);rafRef.current=requestAnimationFrame(draw)}
+      const draw=()=>{analyser.getByteFrequencyData(data);const now=Date.now();if(now-lastWaveSample.current>=100){const value=Math.max(4,Math.round(data.reduce((a,b)=>a+b,0)/data.length/2.7));recordWaveRef.current=[...recordWaveRef.current,value];setRecordWave(recordWaveRef.current.slice(-48));lastWaveSample.current=now}rafRef.current=requestAnimationFrame(draw)}
       draw()
       recorder.ondataavailable=e=>{if(e.data.size)chunksRef.current.push(e.data)}
       recorder.onstop=async()=>{
@@ -273,11 +275,11 @@ function App() {
           const path=`${session.user.id}/voice-${Date.now()}.webm`
           const {error}=await supabase.storage.from('chat-files').upload(path,file)
           if(error)notify(error.message)
-          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:recordWaveRef.current})}
+          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:compressWaveform(recordWaveRef.current,48)})}
         }
         setRecording(false);setLocked(false);setRecordTime(0);setRecordWave([]);recordWaveRef.current=[]
       }
-      recordStart.current=Date.now();recorder.start(200);setRecording(true);setLocked(false)
+      recordStart.current=Date.now();lastWaveSample.current=0;recorder.start(200);setRecording(true);setLocked(false)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
       recorderRef.current._timer=timer
     }catch{recordPressActive.current=false;notify('Разреши доступ к микрофону в браузере.')}
