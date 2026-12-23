@@ -1,0 +1,329 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowDown, ArrowLeft, ArrowUp, AudioLines, Check, CheckCheck, ChevronDown, CircleHelp,
+  Download, File, Image as ImageIcon, Lock, LogIn, LogOut, Mic, MoreHorizontal, Paperclip,
+  Play, Plus, Search, Send, Settings, ShieldCheck, Smile, Sparkles, StopCircle, Upload,
+  UserRound, Users, X, Eye, Volume2, Camera, MessageCircle, Menu
+} from 'lucide-react'
+import { isSupabaseConfigured, supabase, internalEmail } from './lib/supabase'
+
+const prettySize = (n=0) => n < 1024 ? n + ' B' : n < 1048576 ? (n/1024).toFixed(1)+' KB' : (n/1048576).toFixed(1)+' MB'
+const initials = (name='?') => name.slice(0,2).toUpperCase()
+const formatTime = (date) => new Date(date).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
+const formatDuration = (s=0) => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`
+const waves = (seed=1,count=38) => Array.from({length:count},(_,i)=>Math.max(4,Math.round((Math.sin((i+seed)*1.71)*.5+.5)*27 + (Math.cos((i+seed)*.39)*.5+.5)*20)))
+
+function Avatar({src,name='V',size='md',online=false}) {
+  return <span className={`avatar avatar-${size}`}>
+    {src ? <img src={src} alt="" /> : <span>{initials(name)}</span>}
+    {online && <i className="online-dot" />}
+  </span>
+}
+
+function AuthScreen({onAuth}) {
+  const [mode,setMode] = useState('signup')
+  const [username,setUsername] = useState('')
+  const [password,setPassword] = useState('')
+  const [confirm,setConfirm] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  const [showPass,setShowPass] = useState(false)
+  const checks = useMemo(()=>({
+    length:password.length>=8, upper:/[A-ZА-Я]/.test(password), lower:/[a-zа-я]/.test(password),
+    number:/\d/.test(password), symbol:/[^A-Za-zА-Яа-я0-9]/.test(password)
+  }),[password])
+  const score = Object.values(checks).filter(Boolean).length
+  const validName = /^[a-zA-Z0-9_]{3,24}$/.test(username)
+  const submit = async (e) => {
+    e.preventDefault(); setError('')
+    if (!isSupabaseConfigured) { setError('Подключение Supabase ещё не настроено.'); return }
+    if (!validName) { setError('Логин: 3–24 символа, латиница, цифры и _.'); return }
+    if (mode==='signup' && (score<5 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
+    setBusy(true)
+    try {
+      const email=internalEmail(username)
+      const result = mode==='signup'
+        ? await supabase.auth.signUp({email,password,options:{data:{username:username.toLowerCase()}}})
+        : await supabase.auth.signInWithPassword({email,password})
+      if (result.error) throw result.error
+      if (mode==='signup' && !result.data.session) throw new Error('Включено подтверждение email. Для входа по логину отключи Email confirmations в настройках Supabase Auth.')
+      if (result.data.session) onAuth(result.data.session)
+    } catch(err) { setError(err.message || 'Не удалось выполнить вход.') }
+    finally { setBusy(false) }
+  }
+  return <main className="auth-page">
+    <div className="auth-glow glow-a"/><div className="auth-glow glow-b"/>
+    <section className="auth-card">
+      <div className="brand-lockup"><div className="brand-mark"><span/><span/><span/></div><div><b>vrlss</b><small>YOUR SPACE TO TALK</small></div></div>
+      <div className="auth-orbit"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="orbit-core"><MessageCircle size={31}/><i/></div><span className="orbit-spark spark-one">✦</span><span className="orbit-spark spark-two">✧</span></div>
+      <div className="auth-heading"><div className="eyebrow"><Sparkles size={13}/> ОБЩЕНИЕ БЕЗ ГРАНИЦ</div><h1>{mode==='signup'?'Твоё место. Твои люди.':'С возвращением.'}</h1><p>{mode==='signup'?'Создай аккаунт и присоединяйся к разговору.':'Войди, чтобы продолжить общение.'}</p></div>
+      <form className="auth-form" onSubmit={submit}>
+        <label>Имя пользователя<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="например, alex_07" maxLength={24}/></label>
+        <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
+        {mode==='signup' && <>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4,5].map(n=><i key={n} className={score>=n?'filled':''}/>)}</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
+          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра'],['symbol','Спецсимвол']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
+          <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
+        </>}
+        {error && <div className="form-error">{error}</div>}
+        <button className="primary-button" disabled={busy || !isSupabaseConfigured}>{busy?'Подожди…':mode==='signup'?'Создать аккаунт':'Войти'}<ArrowUp size={17}/></button>
+        {!isSupabaseConfigured && <div className="setup-hint"><Lock size={14}/> Подключение базы данных ожидает настройки проекта Supabase.</div>}
+      </form>
+      <div className="auth-switch">{mode==='signup'?'Уже есть аккаунт?':'Впервые здесь?'} <button onClick={()=>{setMode(mode==='signup'?'login':'signup');setError('')}}>{mode==='signup'?'Войти':'Создать аккаунт'}</button></div>
+      <div className="auth-foot"><ShieldCheck size={13}/> Личные сообщения доступны только участникам чата</div>
+    </section>
+    <div className="auth-bottom">VRLSS <span>•</span> A LITTLE SPACE FOR EVERYONE</div>
+  </main>
+}
+
+function Waveform({values,active=false}) {
+  return <div className={`waveform ${active?'wave-active':''}`}>{values.map((v,i)=><i key={i} style={{height:v+'px',animationDelay:(i%12)*.035+'s'}}/>)}</div>
+}
+
+function VoiceMessage({message,own}) {
+  const audioRef=useRef(null)
+  const [playing,setPlaying]=useState(false)
+  const [progress,setProgress]=useState(0)
+  const duration=message.duration || 1
+  useEffect(()=>{
+    const a=audioRef.current;if(!a)return
+    const update=()=>setProgress(a.currentTime/duration)
+    const end=()=>{setPlaying(false);setProgress(0)}
+    a.addEventListener('timeupdate',update);a.addEventListener('ended',end)
+    return()=>{a.removeEventListener('timeupdate',update);a.removeEventListener('ended',end)}
+  },[duration])
+  const toggle=async()=>{const a=audioRef.current;if(!a)return;if(playing){a.pause();setPlaying(false)}else{try{await a.play();setPlaying(true)}catch{}}}
+  return <div className={`voice-card ${own?'voice-own':''}`}>
+    <audio ref={audioRef} src={message.file_url} preload="metadata"/>
+    <button className="voice-play" onClick={toggle} aria-label={playing?'Пауза':'Воспроизвести'}>{playing?<span className="pause-symbol">Ⅱ</span>:<Play size={16} fill="currentColor"/>}</button>
+    <div className="voice-main"><div className="voice-wave-wrap"><Waveform values={message.waveform?.length?message.waveform:waves(message.id?.length||3,42)} active={playing}/><div className="wave-progress" style={{width:(progress*100)+'%'}}/></div><div className="voice-meta"><span>{playing?formatDuration(progress*duration):formatDuration(duration)}</span><span>ГОЛОСОВОЕ</span></div></div>
+  </div>
+}
+
+function MessageBubble({message,own,onReply,onSeen}) {
+  const [menu,setMenu]=useState(false)
+  useEffect(()=>{if(!own && message.id) onSeen?.(message.id)},[message.id,own])
+  const file=message.file_url
+  return <div className={`message-row ${own?'mine':'theirs'}`}>
+    {!own && <Avatar name={message.username} src={message.avatar_url} size="sm"/>}
+    <div className="message-content">
+      {!own && <div className="message-author">{message.username}</div>}
+      <div className="bubble-wrap">
+        <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
+          {message.reply_to && <div className="reply-quote"><span>{message.reply_username || 'Ответ'}</span><p>{message.reply_text || 'Сообщение'}</p></div>}
+          {message.kind==='voice' ? <VoiceMessage message={message} own={own}/> :
+            message.kind==='image' ? <a href={file} target="_blank" rel="noreferrer" className="image-attachment"><img src={file} alt={message.file_name||'Изображение'}/></a> :
+            message.kind==='video' ? <video className="video-attachment" src={file} controls/> :
+            message.kind==='file' ? <a className="file-attachment" href={file} download={message.file_name}><span className="file-icon"><File size={18}/></span><span><b>{message.file_name||'Файл'}</b><small>{prettySize(message.file_size)}</small></span><Download size={16}/></a> :
+            <p className="message-text">{message.content}</p>}
+          <div className="bubble-footer"><time>{formatTime(message.created_at)}</time>{own&&<span className="message-status"><CheckCheck size={14}/></span>}</div>
+        </div>
+        <button className="reply-action" title="Ответить" onClick={()=>onReply(message)}><ArrowLeft size={13}/></button>
+      </div>
+      <div className="message-stats"><span><Eye size={12}/>{message.views_count??0}</span><button onClick={()=>onReply(message)}><MessageCircle size={12}/> Ответить</button></div>
+    </div>
+  </div>
+}
+
+function App() {
+  const [session,setSession]=useState(null)
+  const [profile,setProfile]=useState(null)
+  const [messages,setMessages]=useState([])
+  const [online,setOnline]=useState(0)
+  const [total,setTotal]=useState(0)
+  const [draft,setDraft]=useState('')
+  const [reply,setReply]=useState(null)
+  const [sending,setSending]=useState(false)
+  const [settings,setSettings]=useState(false)
+  const [profileName,setProfileName]=useState('')
+  const [avatarUrl,setAvatarUrl]=useState('')
+  const [avatarFile,setAvatarFile]=useState(null)
+  const [cropZoom,setCropZoom]=useState(1)
+  const [uploading,setUploading]=useState(false)
+  const [recording,setRecording]=useState(false)
+  const [locked,setLocked]=useState(false)
+  const [recordTime,setRecordTime]=useState(0)
+  const [recordWave,setRecordWave]=useState([])
+  const [mobileMenu,setMobileMenu]=useState(false)
+  const [toast,setToast]=useState('')
+  const [search,setSearch]=useState('')
+  const [pickerOpen,setPickerOpen]=useState(false)
+  const [lightbox,setLightbox]=useState(null)
+  const bottomRef=useRef(null)
+  const inputRef=useRef(null)
+  const fileRef=useRef(null)
+  const avatarRef=useRef(null)
+  const mediaRef=useRef(null)
+  const recorderRef=useRef(null)
+  const chunksRef=useRef([])
+  const streamRef=useRef(null)
+  const audioContextRef=useRef(null)
+  const rafRef=useRef(null)
+  const startY=useRef(0)
+  const recordStart=useRef(0)
+  const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
+
+  const notify=useCallback((text)=>{setToast(text);window.setTimeout(()=>setToast(''),2600)},[])
+  useEffect(()=>{if(!supabase)return;supabase.auth.getSession().then(({data})=>setSession(data.session));const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,s)=>setSession(s));return()=>subscription.unsubscribe()},[])
+  useEffect(()=>{
+    if(!session||!supabase)return
+    let channel
+    const load=async()=>{
+      const uid=session.user.id
+      const {data:profileData}=await supabase.from('profiles').select('*').eq('id',uid).maybeSingle()
+      if(profileData){setProfile(profileData);setProfileName(profileData.username);setAvatarUrl(profileData.avatar_url||'')}
+      const {data}=await supabase.from('messages').select('*, profiles: user_id(username,avatar_url)').order('created_at',{ascending:true}).limit(150)
+      if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',avatar_url:m.profiles?.avatar_url})))
+      const {count}=await supabase.from('profiles').select('*',{count:'exact',head:true});setTotal(count||0)
+    }
+    load()
+    channel=supabase.channel('vrlss-lobby',{config:{presence:{key:session.user.id}}})
+      .on('postgres_changes',{event:'*',schema:'public',table:'messages'},async(payload)=>{
+        if(payload.eventType==='INSERT'){
+          const {data}=await supabase.from('messages').select('*, profiles:user_id(username,avatar_url)').eq('id',payload.new.id).single()
+          if(data)setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||'user',avatar_url:data.profiles?.avatar_url}])
+        }
+      })
+      .on('presence',{event:'sync'},()=>setOnline(Object.keys(channel.presenceState()).length))
+      .subscribe(async status=>{if(status==='SUBSCRIBED')await channel.track({online_at:new Date().toISOString()})})
+    return()=>{if(channel)supabase.removeChannel(channel)}
+  },[session])
+  useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:'smooth'})},[messages,recording,locked])
+  useEffect(()=>{if(!session)return;const id=setInterval(()=>{},10000);return()=>clearInterval(id)},[session])
+
+  const markSeen=async(id)=>{
+    if(!supabase||!session)return
+    await supabase.from('message_views').upsert({message_id:id,user_id:session.user.id},{onConflict:'message_id,user_id',ignoreDuplicates:true})
+  }
+  const sendMessage=async(content=draft,kind='text',extra={})=>{
+    if(!supabase||!session||sending)return
+    if(kind==='text'&&!content.trim())return
+    setSending(true)
+    const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
+    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles:user_id(username,avatar_url)').single()
+    if(error)notify(error.message)
+    else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
+    setSending(false)
+  }
+  const uploadAndSend=async(file)=>{
+    if(!file||!supabase||!session)return
+    const path=`${session.user.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g,'_')}`
+    setUploading(true)
+    const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false})
+    if(error){notify(error.message);setUploading(false);return}
+    const {data:publicData}=supabase.storage.from('chat-files').getPublicUrl(path)
+    const kind=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file'
+    await sendMessage('',kind,{file_url:publicData.publicUrl,file_name:file.name,file_size:file.size})
+    setUploading(false)
+  }
+  const startRecording=async()=>{
+    if(!supabase||!session){notify('Сначала подключи аккаунт.');return}
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+      streamRef.current=stream
+      const recorder=new MediaRecorder(stream)
+      recorderRef.current=recorder;chunksRef.current=[]
+      const ctx=new (window.AudioContext||window.webkitAudioContext)()
+      audioContextRef.current=ctx
+      const source=ctx.createMediaStreamSource(stream), analyser=ctx.createAnalyser()
+      analyser.fftSize=128;source.connect(analyser)
+      const data=new Uint8Array(analyser.frequencyBinCount)
+      const draw=()=>{analyser.getByteFrequencyData(data);setRecordWave(prev=>[...prev.slice(-55),Math.max(4,Math.round(data.reduce((a,b)=>a+b,0)/data.length/2.7))]);rafRef.current=requestAnimationFrame(draw)}
+      draw()
+      recorder.ondataavailable=e=>{if(e.data.size)chunksRef.current.push(e.data)}
+      recorder.onstop=async()=>{
+        cancelAnimationFrame(rafRef.current);stream.getTracks().forEach(t=>t.stop());ctx.close()
+        const blob=new Blob(chunksRef.current,{type:recorder.mimeType||'audio/webm'})
+        if(blob.size>0){
+          const file=new File([blob],`voice-${Date.now()}.webm`,{type:blob.type})
+          const path=`${session.user.id}/voice-${Date.now()}.webm`
+          const {error}=await supabase.storage.from('chat-files').upload(path,file)
+          if(error)notify(error.message)
+          else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:recordWave})}
+        }
+        setRecording(false);setLocked(false);setRecordTime(0);setRecordWave([])
+      }
+      recordStart.current=Date.now();recorder.start(200);setRecording(true);setLocked(false)
+      const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
+      recorderRef.current._timer=timer
+    }catch{notify('Разреши доступ к микрофону в браузере.')}
+  }
+  const stopRecording=(discard=false)=>{
+    const rec=recorderRef.current;if(!rec||rec.state==='inactive')return
+    clearInterval(rec._timer)
+    if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);setRecordTime(0)}
+    rec.stop()
+  }
+  const pointerDown=async(e)=>{if(draft.trim())return;startY.current=e.clientY;await startRecording()}
+  const pointerMove=(e)=>{if(!recording||locked)return;const delta=startY.current-e.clientY;if(delta>75)setLocked(true)}
+  const pointerUp=()=>{if(recording&&!locked)stopRecording(false)}
+  const saveProfile=async()=>{
+    if(!supabase||!session)return
+    setUploading(true)
+    let nextAvatar=avatarUrl
+    if(avatarFile){const path=`${session.user.id}/avatar-${Date.now()}`;const {error}=await supabase.storage.from('avatars').upload(path,avatarFile,{upsert:true,contentType:avatarFile.type});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
+    const {error}=await supabase.from('profiles').update({username:profileName,avatar_url:nextAvatar}).eq('id',session.user.id)
+    if(error)notify(error.message);else{setProfile({...profile,username:profileName,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
+    setUploading(false)
+  }
+  const signOut=async()=>{await supabase?.auth.signOut();setSession(null);setProfile(null)}
+  const handleDrop=(e)=>{e.preventDefault();const f=e.dataTransfer.files?.[0];if(f)uploadAndSend(f)}
+  if(!session)return <AuthScreen onAuth={setSession}/>
+  const username=profile?.username||session.user.user_metadata?.username||'user'
+  const filtered=messages.filter(m=>!search||m.content?.toLowerCase().includes(search.toLowerCase())||m.username?.toLowerCase().includes(search.toLowerCase()))
+  return <main className="app-shell" onDragOver={e=>e.preventDefault()} onDrop={handleDrop}>
+    <aside className={`sidebar ${mobileMenu?'sidebar-open':''}`}>
+      <div className="sidebar-brand"><div className="brand-mark small"><span/><span/><span/></div><b>vrlss</b><button className="plain-icon mobile-only" onClick={()=>setMobileMenu(false)}><X/></button></div>
+      <div className="sidebar-caption">ОБЩЕНИЕ</div>
+      <button className="room-item active"><span className="room-icon"><MessageCircle size={17}/></span><span><b>Общий чат</b><small>Все собеседники</small></span><i className="room-pulse"/></button>
+      <div className="sidebar-spacer"/>
+      <div className="sidebar-user"><Avatar name={username} src={avatarUrl} online/><div className="user-copy"><b>{username}</b><small>В сети</small></div><button className="plain-icon" onClick={()=>setSettings(true)} title="Настройки"><Settings size={17}/></button></div>
+    </aside>
+    {mobileMenu&&<button className="mobile-backdrop" onClick={()=>setMobileMenu(false)}/>}
+    <section className="chat-panel">
+      <header className="chat-header">
+        <button className="plain-icon mobile-only" onClick={()=>setMobileMenu(true)}><Menu/></button>
+        <div className="header-room-icon"><MessageCircle size={19}/><i/></div>
+        <div className="header-title"><div className="title-line"><h2>Чат для общения <span>Vrlss</span></h2><span className="live-tag"><i/> LIVE</span></div><div className="header-stats"><span><Users size={12}/>{total} собеседников</span><b>·</b><span className="online-stat">{online} онлайн</span></div></div>
+        <div className="header-actions"><div className="search-box"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск в чате"/></div><button className="plain-icon" onClick={()=>setSettings(true)}><Settings size={18}/></button></div>
+      </header>
+      <div className="chat-scroll" onClick={()=>setPickerOpen(false)}>
+        <div className="day-divider"><span>СЕГОДНЯ</span></div>
+        <div className="welcome-note"><div className="welcome-icon"><Sparkles size={16}/></div><div><b>Добро пожаловать в Vrlss</b><p>Здесь начинается новый разговор. Будь собой.</p></div></div>
+        {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen}/>)}
+        <div ref={bottomRef}/>
+      </div>
+      {replyTarget&&<div className="reply-composer"><div><b>Ответ для {replyTarget.username}</b><span>{replyTarget.content||'Голосовое или вложение'}</span></div><button className="plain-icon" onClick={()=>setReply(null)}><X size={17}/></button></div>}
+      <footer className="composer-area">
+        {recording ? <div className={`recording-bar ${locked?'record-locked':''}`}>
+          <button className="record-cancel" onClick={()=>stopRecording(true)}><X size={18}/></button>
+          <div className="record-live"><span className="record-dot"/><b>{formatDuration(recordTime)}</b></div>
+          <div className="record-wave"><Waveform values={recordWave.length?recordWave:waves(5,48)} active/></div>
+          <span className="record-instruction">{locked?'Запись закреплена':'Потяни вверх, чтобы закрепить'}</span>
+          {locked&&<button className="record-send" onClick={()=>stopRecording(false)}><Send size={17}/></button>}
+        </div> : <div className="composer">
+          <div className="attach-wrap"><button className={`composer-icon ${pickerOpen?'selected':''}`} onClick={()=>setPickerOpen(!pickerOpen)} title="Медиа и файлы"><MoreHorizontal size={22}/></button>
+            {pickerOpen&&<div className="attach-menu"><button onClick={()=>{fileRef.current?.click();setPickerOpen(false)}}><Paperclip size={17}/><span><b>Файл</b><small>Любой формат</small></span></button><button onClick={()=>{mediaRef.current?.click();setPickerOpen(false)}}><ImageIcon size={17}/><span><b>Фото и видео</b><small>Из галереи или файлов</small></span></button></div>}
+          </div>
+          <input ref={fileRef} type="file" hidden onChange={e=>uploadAndSend(e.target.files?.[0])}/>
+          <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>Array.from(e.target.files||[]).forEach(uploadAndSend)}/>
+          <textarea ref={inputRef} rows="1" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}}} placeholder={uploading?'Загружаем файл…':'Напиши сообщение…'}/>
+          <div className="composer-end">{draft.trim()?<button className="send-button" onClick={()=>sendMessage()} disabled={sending||uploading}><Send size={17}/></button>:<button className="mic-button" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} title="Удерживай для записи"><Mic size={19}/></button>}</div>
+        </div>}
+        <div className="composer-hint">{recording?'':<> <span>Enter</span> отправить <i>·</i> <span>Shift + Enter</span> новая строка</>}</div>
+      </footer>
+    </section>
+    {settings&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSettings(false)}}><section className="profile-modal">
+      <header><div><span className="eyebrow">АККАУНТ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
+      <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop"><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1)}}/></div>
+      {avatarFile&&<div className="crop-controls"><span>МАСШТАБ</span><input type="range" min="1" max="2.5" step=".05" value={cropZoom} onChange={e=>setCropZoom(Number(e.target.value))}/><b>{Math.round(cropZoom*100)}%</b></div>}
+      <label className="profile-label">Имя пользователя<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={24}/></label>
+      <div className="profile-id"><span>Идентификатор</span><code>{session.user.id.slice(0,8)}…</code></div>
+      <button className="primary-button save-profile" onClick={saveProfile} disabled={uploading}>{uploading?'Сохраняем…':'Сохранить изменения'}<Check size={17}/></button>
+      <button className="logout-button" onClick={signOut}><LogOut size={16}/> Выйти из аккаунта</button>
+    </section></div>}
+    {toast&&<div className="toast"><CircleHelp size={15}/>{toast}</div>}
+    <div className="drop-overlay" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>
+  </main>
+}
+export default App
