@@ -32,7 +32,7 @@ function AuthScreen({onAuth}) {
   const [showPass,setShowPass] = useState(false)
   const checks = useMemo(()=>({
     length:password.length>=8, upper:/[A-ZА-Я]/.test(password), lower:/[a-zа-я]/.test(password),
-    number:/\d/.test(password)
+    number:/\d/.test(password), symbol:/[^A-Za-zА-Яа-я0-9]/.test(password)
   }),[password])
   const score = Object.values(checks).filter(Boolean).length
   const validName = /^[a-zA-Z0-9_]{3,24}$/.test(username)
@@ -44,7 +44,7 @@ function AuthScreen({onAuth}) {
     if (!validName) { setError('Юзернейм: 3–24 символа, латиница, цифры и _.'); return }
     if (mode==='signup' && !displayName.trim()) { setError('Укажи своё имя.'); return }
     if (mode==='signup' && !validTelegram) { setError('Telegram username: 5–32 символа, латиница, цифры и _.'); return }
-    if (mode==='signup' && (score<4 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
+    if (mode==='signup' && (score<5 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
     setBusy(true)
     try {
       const email=internalEmail(username)
@@ -69,8 +69,8 @@ function AuthScreen({onAuth}) {
         {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
-          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>)}</div><span>{score<2?'Слабый':score<4?'Неплохой':'Надёжный'} пароль</span></div>
-          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4,5].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
+          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра'],['symbol','Спецсимвол']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
           <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
         </>}
         {error && <div className="form-error">{error}</div>}
@@ -114,9 +114,9 @@ function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShow
   const file=message.file_url
   const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
   return <div ref={messageRef} className={`message-row ${own?'mine':'theirs'}`}>
-    {!own && <Avatar name={message.username} src={message.avatar_url} size="sm"/>}
+    <Avatar name={message.username} src={message.avatar_url} size="sm"/>
     <div className="message-content">
-      {!own && <div className="message-author">{message.display_name||message.username}</div>}
+      <div className="message-author">{message.display_name||message.username}</div>
       <div className="bubble-wrap">
         <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
           {message.reply_to && <div className="reply-quote"><span>{replied?.username || 'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
@@ -150,6 +150,7 @@ function App() {
   const [telegramUsername,setTelegramUsername]=useState('')
   const [avatarUrl,setAvatarUrl]=useState('')
   const [avatarFile,setAvatarFile]=useState(null)
+  const [avatarCandidates,setAvatarCandidates]=useState([])
   const [cropZoom,setCropZoom]=useState(1)
   const [cropOffset,setCropOffset]=useState({x:50,y:50})
   const cropDrag=useRef(null)
@@ -351,7 +352,8 @@ function App() {
     {settings&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSettings(false)}}><section className="profile-modal">
       <header><div><span className="eyebrow">НАСТРОЙКИ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
       <div className="theme-setting"><b>Оформление</b><div><button className={theme==='dark'?'chosen':''} onClick={()=>setTheme('dark')}>Тёмная тема</button><button className={theme==='light'?'chosen':''} onClick={()=>setTheme('light')}>Светлая тема</button></div></div>
-      <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop" onPointerDown={e=>{cropDrag.current={x:e.clientX,y:e.clientY,offset:{...cropOffset}};e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(!cropDrag.current)return;setCropOffset({x:Math.max(0,Math.min(100,cropDrag.current.offset.x+(e.clientX-cropDrag.current.x)*.8)),y:Math.max(0,Math.min(100,cropDrag.current.offset.y+(e.clientY-cropDrag.current.y)*.8))})}} onPointerUp={()=>{cropDrag.current=null}}><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`,objectPosition:`${cropOffset.x}% ${cropOffset.y}%`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1);setCropOffset({x:50,y:50})}}/></div>
+      <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop" onPointerDown={e=>{cropDrag.current={x:e.clientX,y:e.clientY,offset:{...cropOffset}};e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(!cropDrag.current)return;setCropOffset({x:Math.max(0,Math.min(100,cropDrag.current.offset.x+(e.clientX-cropDrag.current.x)*.8)),y:Math.max(0,Math.min(100,cropDrag.current.offset.y+(e.clientY-cropDrag.current.y)*.8))})}} onPointerUp={()=>{cropDrag.current=null}}><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`,objectPosition:`${cropOffset.x}% ${cropOffset.y}%`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" multiple hidden onChange={e=>{const files=Array.from(e.target.files||[]);setAvatarCandidates(files);setAvatarFile(files[0]||null);setCropZoom(1);setCropOffset({x:50,y:50})}}/></div>
+      {avatarCandidates.length>1&&<div className="avatar-gallery">{avatarCandidates.map((file,index)=><button type="button" className={avatarFile===file?'active':''} key={`${file.name}-${index}`} onClick={()=>{setAvatarFile(file);setCropZoom(1);setCropOffset({x:50,y:50})}}><img src={URL.createObjectURL(file)} alt={`Фото ${index+1}`}/></button>)}</div>}
       {avatarFile&&<div className="crop-controls"><span>МАСШТАБ</span><input type="range" min="1" max="2.5" step=".05" value={cropZoom} onChange={e=>setCropZoom(Number(e.target.value))}/><b>{Math.round(cropZoom*100)}%</b></div>}
       <label className="profile-label">Имя<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={40}/></label>
       <label className="profile-label">Юзернейм<input value={profileName} onChange={e=>setProfileName(e.target.value.replace(/[^a-zA-Z0-9_]/g,''))} maxLength={24}/></label>
