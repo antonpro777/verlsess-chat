@@ -140,6 +140,7 @@ function App() {
   const [profile,setProfile]=useState(null)
   const [messages,setMessages]=useState([])
   const [online,setOnline]=useState(0)
+  const [onlineIds,setOnlineIds]=useState([])
   const [total,setTotal]=useState(0)
   const [draft,setDraft]=useState('')
   const [reply,setReply]=useState(null)
@@ -183,6 +184,7 @@ function App() {
   const rafRef=useRef(null)
   const startY=useRef(0)
   const recordStart=useRef(0)
+  const recordPressActive=useRef(false)
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
   useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
   useEffect(()=>{const open=e=>setLightbox(e.detail);window.addEventListener('vrlss:lightbox',open);return()=>window.removeEventListener('vrlss:lightbox',open)},[])
@@ -214,12 +216,12 @@ function App() {
       })
       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'messages'},payload=>setMessages(prev=>prev.map(m=>m.id===payload.new.id?{...m,...payload.new}:m)))
       .on('postgres_changes',{event:'INSERT',schema:'public',table:'message_views'},async(payload)=>{const {data:seen}=await supabase.from('profiles').select('id,username,name,avatar_url').eq('id',payload.new.user_id).maybeSingle();if(seen)setViewers(prev=>({...prev,[payload.new.message_id]:[...(prev[payload.new.message_id]||[]).filter(v=>v.user_id!==seen.id),{...seen,user_id:seen.id,viewed_at:payload.new.viewed_at}]}))})
-      .on('presence',{event:'sync'},()=>setOnline(Object.keys(channel.presenceState()).length))
+      .on('presence',{event:'sync'},()=>{const ids=Object.keys(channel.presenceState());setOnline(ids.length);setOnlineIds(ids)})
       .subscribe(async status=>{if(status==='SUBSCRIBED')await channel.track({online_at:new Date().toISOString()})})
     return()=>{if(channel)supabase.removeChannel(channel)}
   },[session])
   useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:'smooth'})},[messages,recording,locked])
-  useEffect(()=>{if(!session)return;const id=setInterval(()=>{},10000);return()=>clearInterval(id)},[session])
+  useEffect(()=>{if(!session||!supabase)return;const update=()=>supabase.from('profiles').update({last_seen:new Date().toISOString()}).eq('id',session.user.id);update();const id=setInterval(update,30000);const onVisible=()=>{if(document.visibilityState==='visible')update()};document.addEventListener('visibilitychange',onVisible);return()=>{clearInterval(id);document.removeEventListener('visibilitychange',onVisible)}},[session])
 
   const markSeen=async(id)=>{
     if(!supabase||!session)return
@@ -238,6 +240,7 @@ function App() {
   }
   const uploadAndSend=async(file)=>{
     if(!file||!supabase||!session)return
+    if(file.size>50*1024*1024){notify('Файл больше 50 МБ.');return}
     const path=`${session.user.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g,'_')}`
     setUploading(true)
     const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false})
@@ -277,7 +280,7 @@ function App() {
       recordStart.current=Date.now();recorder.start(200);setRecording(true);setLocked(false)
       const timer=setInterval(()=>setRecordTime(Math.floor((Date.now()-recordStart.current)/1000)),250)
       recorderRef.current._timer=timer
-    }catch{notify('Разреши доступ к микрофону в браузере.')}
+    }catch{recordPressActive.current=false;notify('Разреши доступ к микрофону в браузере.')}
   }
   const stopRecording=(discard=false)=>{
     const rec=recorderRef.current;if(!rec||rec.state==='inactive')return
@@ -285,9 +288,10 @@ function App() {
     if(discard)rec.onstop=()=>{streamRef.current?.getTracks().forEach(t=>t.stop());cancelAnimationFrame(rafRef.current);audioContextRef.current?.close();setRecording(false);setLocked(false);setRecordWave([]);recordWaveRef.current=[];setRecordTime(0)}
     rec.stop()
   }
-  const pointerDown=async(e)=>{if(draft.trim())return;startY.current=e.clientY;await startRecording()}
+  const pointerDown=async(e)=>{if(draft.trim())return;e.preventDefault();recordPressActive.current=true;startY.current=e.clientY;await startRecording()}
   const pointerMove=(e)=>{if(!recording||locked)return;const delta=startY.current-e.clientY;if(delta>75)setLocked(true)}
-  const pointerUp=()=>{if(recording&&!locked)stopRecording(false)}
+  const pointerUp=()=>{recordPressActive.current=false;if(recording&&!locked)stopRecording(false)}
+  useEffect(()=>{if(!recording)return;const move=e=>pointerMove(e);const up=()=>pointerUp();window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);return()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up)}},[recording,locked])
   const saveProfile=async()=>{
     if(!supabase||!session)return
     if(!displayName.trim()){notify('Укажи своё имя.');return}
@@ -321,7 +325,7 @@ function App() {
         <button className="plain-icon mobile-only" onClick={()=>setMobileMenu(true)}><Menu/></button>
         <div className="header-room-icon"><MessageCircle size={19}/><i/></div>
         <div className="header-title"><div className="title-line"><h2>Чат для общения <span>Vrlss</span></h2><span className="live-tag"><i/> LIVE</span></div><div className="header-stats"><span><Users size={12}/>{total} собеседников</span><b>·</b><span className="online-stat">{online} онлайн</span></div></div>
-        <div className="header-actions"><div className="search-wrap"><div className="search-box"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск в чате и участниках"/></div>{memberResults.length>0&&<div className="member-search-results">{memberResults.map(member=><button key={member.id} onClick={()=>{setSelectedMember(member);setMemberResults([])}}><Avatar src={member.avatar_url} name={member.name||member.username}/><span><b>{member.name||member.username}</b><small>@{member.username}</small></span></button>)}</div>}</div><button className="plain-icon" onClick={()=>setSettings(true)}><Settings size={18}/></button></div>
+        <div className="header-actions"><div className="search-wrap"><div className="search-box"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск в чате и участниках"/></div>{memberResults.length>0&&<div className="member-search-results">{memberResults.map(member=><button key={member.id} onClick={()=>{setSelectedMember(member);setMemberResults([])}}><Avatar src={member.avatar_url} name={member.name||member.username}/><span><b>{member.name||member.username}</b><small>@{member.username}{onlineIds.includes(member.id)?' · онлайн':''}</small></span></button>)}</div>}</div><button className="plain-icon" onClick={()=>setSettings(true)}><Settings size={18}/></button></div>
       </header>
       <div className="chat-scroll" onClick={()=>setPickerOpen(false)}>
         <div className="day-divider"><span>СЕГОДНЯ</span></div>
