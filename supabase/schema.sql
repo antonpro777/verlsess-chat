@@ -20,6 +20,7 @@ create table if not exists public.messages (
   waveform integer[],
   reply_to uuid references public.messages(id) on delete set null,
   created_at timestamptz not null default now(),
+  views_count integer not null default 0,
   constraint message_has_payload check (
     (kind='text' and content is not null and length(trim(content)) between 1 and 12000)
     or (kind<>'text' and file_url is not null)
@@ -35,6 +36,18 @@ create table if not exists public.message_views (
 create index if not exists messages_created_at_idx on public.messages(created_at desc);
 create index if not exists messages_user_id_idx on public.messages(user_id);
 create index if not exists message_views_message_idx on public.message_views(message_id);
+
+create or replace function public.increment_message_views()
+returns trigger language plpgsql security invoker set search_path = ''
+as $
+begin
+  update public.messages set views_count = views_count + 1 where id = new.message_id;
+  return new;
+end;
+$;
+drop trigger if exists message_view_count_increment on public.message_views;
+create trigger message_view_count_increment after insert on public.message_views
+for each row execute procedure public.increment_message_views();
 
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = ''
@@ -96,3 +109,4 @@ create policy "Users delete files in own folder" on storage.objects
 for delete to authenticated using (bucket_id in ('chat-files','avatars') and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 alter publication supabase_realtime add table public.messages;
+alter publication supabase_realtime add table public.message_views;
