@@ -70,7 +70,7 @@ function AuthScreen({onAuth}) {
         {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
-          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>) }</div><span>{score<3?'Слабый':score<3?'Неплохой':score===4?'Надёжный':'Средний'} пароль</span></div>
           <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная латинская'],['lower','Строчная латинская'],['number','Цифра']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
           <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
         </>}
@@ -112,7 +112,7 @@ function VoiceMessage({message,own}) {
 function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShowViewers,showViewers}) {
   const messageRef=useRef(null)
   const downloadFile=async(e)=>{e.preventDefault();try{const response=await fetch(message.file_url);if(!response.ok)throw new Error('download');const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=message.file_name||'vrlss-file';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url)}catch{window.open(message.file_url,'_blank','noopener,noreferrer')}}
-  useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.6)){onSeen?.(message.id);observer.disconnect()}},{threshold:[.6]});observer.observe(node);return()=>observer.disconnect()},[message.id,own])
+  useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRect.height>=Math.min(80,entry.boundingClientRect.height*.5))){onSeen?.(message.id);observer.disconnect()}},{threshold:[0,.25,.5]});observer.observe(node);return()=>observer.disconnect()},[message.id,own])
   const file=message.file_url
   const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
   return <div ref={messageRef} className={`message-row ${own?'mine':'theirs'}`}>
@@ -204,17 +204,17 @@ function App() {
       const uid=session.user.id
       const {data:profileData}=await supabase.from('profiles').select('*').eq('id',uid).maybeSingle()
       if(profileData){setProfile(profileData);setProfileName(profileData.username);setDisplayName(profileData.name||'');setTelegramUsername(profileData.telegram_username||'');setAvatarUrl(profileData.avatar_url||'')}
-      const {data}=await supabase.from('messages').select('*, profiles: user_id(username,name,avatar_url)').order('created_at',{ascending:true}).limit(150)
+      const {data}=await supabase.from('messages').select('*, profiles(username,name,avatar_url)').order('created_at',{ascending:true}).limit(150)
       if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',display_name:m.profiles?.name||'',avatar_url:m.profiles?.avatar_url})))
       const messageIds=(data||[]).map(m=>m.id)
-      if(messageIds.length){const {data:seenRows}=await supabase.from('message_views').select('message_id,user_id,viewed_at,profiles:user_id(username,name,avatar_url)').in('message_id',messageIds);if(seenRows){const grouped={};for(const row of seenRows){(grouped[row.message_id]||= []).push({...row.profiles,user_id:row.user_id,viewed_at:row.viewed_at})}setViewers(grouped)}}
+      if(messageIds.length){const {data:seenRows}=await supabase.from('message_views').select('message_id,user_id,viewed_at,profiles(username,name,avatar_url)').in('message_id',messageIds);if(seenRows){const grouped={};for(const row of seenRows){(grouped[row.message_id]||= []).push({...row.profiles,user_id:row.user_id,viewed_at:row.viewed_at})}setViewers(grouped)}}
       const {count}=await supabase.from('profiles').select('*',{count:'exact',head:true});setTotal(count||0)
     }
     load()
     channel=supabase.channel('vrlss-lobby',{config:{presence:{key:session.user.id}}})
       .on('postgres_changes',{event:'*',schema:'public',table:'messages'},async(payload)=>{
         if(payload.eventType==='INSERT'){
-          const {data}=await supabase.from('messages').select('*, profiles:user_id(username,name,avatar_url)').eq('id',payload.new.id).single()
+          const {data}=await supabase.from('messages').select('*, profiles(username,name,avatar_url)').eq('id',payload.new.id).single()
           if(data)setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||'user',display_name:data.profiles?.name||'',avatar_url:data.profiles?.avatar_url}])
         }
       })
@@ -261,7 +261,7 @@ function App() {
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:true})
       streamRef.current=stream
-      const recorder=new MediaRecorder(stream)
+      const supportedType=['audio/webm;codecs=opus','audio/mp4','audio/webm'].find(type=>MediaRecorder.isTypeSupported?.(type));const recorder=supportedType?new MediaRecorder(stream,{mimeType:supportedType}):new MediaRecorder(stream)
       recorderRef.current=recorder;chunksRef.current=[]
       const ctx=new (window.AudioContext||window.webkitAudioContext)()
       audioContextRef.current=ctx
@@ -275,8 +275,9 @@ function App() {
         cancelAnimationFrame(rafRef.current);stream.getTracks().forEach(t=>t.stop());ctx.close()
         const blob=new Blob(chunksRef.current,{type:recorder.mimeType||'audio/webm'})
         if(blob.size>0){
-          const file=new File([blob],`voice-${Date.now()}.webm`,{type:blob.type})
-          const path=`${session.user.id}/voice-${Date.now()}.webm`
+          const extension=blob.type.includes('mp4')?'m4a':'webm'
+          const file=new File([blob],`voice-${Date.now()}.${extension}`,{type:blob.type})
+          const path=`${session.user.id}/voice-${Date.now()}.${extension}`
           const {error}=await supabase.storage.from('chat-files').upload(path,file)
           if(error)notify(error.message)
           else {const {data}=supabase.storage.from('chat-files').getPublicUrl(path);await sendMessage('', 'voice',{file_url:data.publicUrl,file_name:file.name,file_size:file.size,duration:Math.max(1,Math.round((Date.now()-recordStart.current)/1000)),waveform:compressWaveform(recordWaveRef.current,48)})}
@@ -363,8 +364,8 @@ function App() {
           <div className="attach-wrap"><button className={`composer-icon ${pickerOpen?'selected':''}`} onClick={()=>setPickerOpen(!pickerOpen)} title="Медиа и файлы"><MoreHorizontal size={22}/></button>
             {pickerOpen&&<div className="attach-menu"><button onClick={()=>{fileRef.current?.click();setPickerOpen(false)}}><Paperclip size={17}/><span><b>Файл</b><small>Любой формат</small></span></button><button onClick={()=>{mediaRef.current?.click();setPickerOpen(false)}}><ImageIcon size={17}/><span><b>Фото и видео</b><small>Из галереи или файлов</small></span></button></div>}
           </div>
-          <input ref={fileRef} type="file" hidden onChange={e=>uploadAndSend(e.target.files?.[0])}/>
-          <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>Array.from(e.target.files||[]).reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}/>
+          <input ref={fileRef} type="file" multiple hidden onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';files.reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}}/>
+          <input ref={mediaRef} type="file" accept="image/*,video/*" multiple hidden onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';files.reduce((chain,file)=>chain.then(()=>uploadAndSend(file)),Promise.resolve())}}/>
           <textarea ref={inputRef} rows="1" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}}} placeholder={uploading?'Загружаем файл…':'Напиши сообщение…'}/>
           <div className="composer-end">{draft.trim()?<button className="send-button" onClick={()=>sendMessage()} disabled={sending||uploading}><Send size={17}/></button>:<button className="mic-button" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e=>e.preventDefault()} title="Удерживай для записи"><Mic size={19}/></button>}</div>
         </div>}
@@ -385,7 +386,7 @@ function App() {
       <button className="logout-button" onClick={signOut}><LogOut size={16}/> Выйти из аккаунта</button>
     </section></div>}
     {lightbox&&<div className="image-lightbox" onClick={()=>setLightbox(null)}><button className="plain-icon" onClick={()=>setLightbox(null)}><X/></button><img src={lightbox} alt="Просмотр изображения"/></div>}
-    {selectedMember&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedMember(null)}}><section className="member-card"><button className="plain-icon member-close" onClick={()=>setSelectedMember(null)}><X/></button><Avatar src={selectedMember.avatar_url} name={selectedMember.name||selectedMember.username} size="lg"/><h3>{selectedMember.name||selectedMember.username}</h3><p>@{selectedMember.username}</p><small>Участник Vrlss</small></section></div>}
+    {selectedMember&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedMember(null)}}><section className="member-card"><button className="plain-icon member-close" onClick={()=>setSelectedMember(null)}><X/></button><Avatar src={selectedMember.avatar_url} name={selectedMember.name||selectedMember.username} size="lg"/><h3>{selectedMember.name||selectedMember.username}</h3><p>@{selectedMember.username}</p><small>Участник Vrlss</small>{selectedMember.telegram_username&&<div className="member-telegram">Telegram: @{selectedMember.telegram_username}</div>}</section></div>}
     {toast&&<div className="toast"><CircleHelp size={15}/>{toast}</div>}
     {draggingFiles&&<div className="drop-overlay visible" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>}
   </main>
