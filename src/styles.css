@@ -9,3 +9,5 @@
 @media(max-width:620px){.member-search-results{right:-35px;width:min(260px,82vw)}.viewers-panel{max-width:75vw}}
 
 .avatar-crop{touch-action:none;cursor:grab}.avatar-crop:active{cursor:grabbing}.avatar-crop img{user-select:none;pointer-events:none}.image-lightbox{position:fixed;inset:0;z-index:80;background:#03040aee;display:flex;align-items:center;justify-content:center;padding:35px;backdrop-filter:blur(12px)}.image-lightbox>img{max-width:min(94vw,1300px);max-height:88vh;object-fit:contain;border-radius:12px;box-shadow:0 20px 90px #000b}.image-lightbox>.plain-icon{position:absolute;right:18px;top:18px;width:42px;height:42px;background:#ffffff16;color:white}.drop-overlay.visible{display:flex}
+
+.avatar-gallery{display:flex;gap:7px;overflow-x:auto;padding:2px 0 12px;margin:-8px 0 15px}.avatar-gallery button{width:48px;height:48px;padding:2px;flex:0 0 48px;border:1px solid var(--line);border-radius:12px;background:#ffffff08;overflow:hidden}.avatar-gallery button.active{border:2px solid #a18bff;box-shadow:0 0 0 2px #a18bff22}.avatar-gallery img{width:100%;height:100%;object-fit:cover;border-radius:8px}.message-row.mine .avatar-sm{margin-top:20px}
