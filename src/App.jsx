@@ -32,7 +32,7 @@ function AuthScreen({onAuth}) {
   const [showPass,setShowPass] = useState(false)
   const checks = useMemo(()=>({
     length:password.length>=8, upper:/[A-ZА-Я]/.test(password), lower:/[a-zа-я]/.test(password),
-    number:/\d/.test(password), symbol:/[^A-Za-zА-Яа-я0-9]/.test(password)
+    number:/\d/.test(password)
   }),[password])
   const score = Object.values(checks).filter(Boolean).length
   const validName = /^[a-zA-Z0-9_]{3,24}$/.test(username)
@@ -44,7 +44,7 @@ function AuthScreen({onAuth}) {
     if (!validName) { setError('Юзернейм: 3–24 символа, латиница, цифры и _.'); return }
     if (mode==='signup' && !displayName.trim()) { setError('Укажи своё имя.'); return }
     if (mode==='signup' && !validTelegram) { setError('Telegram username: 5–32 символа, латиница, цифры и _.'); return }
-    if (mode==='signup' && (score<5 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
+    if (mode==='signup' && (score<4 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
     setBusy(true)
     try {
       const email=internalEmail(username)
@@ -69,8 +69,8 @@ function AuthScreen({onAuth}) {
         {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
-          <div className="strength"><div className="strength-bars">{[1,2,3,4,5].map(n=><i key={n} className={score>=n?'filled':''}/>)}</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
-          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра'],['symbol','Спецсимвол']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
+          <div className="strength"><div className="strength-bars">{[1,2,3,4].map(n=><i key={n} className={score>=n?'filled':''}/>)}</div><span>{score<2?'Слабый':score<4?'Неплохой':'Надёжный'} пароль</span></div>
+          <div className="password-rules">{[['length','8+ символов'],['upper','Заглавная'],['lower','Строчная'],['number','Цифра']].map(([key,label])=><span className={checks[key]?'ok':''} key={key}><Check size={11}/>{label}</span>)}</div>
           <label>Повтори пароль<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} placeholder="Повтори пароль"/></label>
         </>}
         {error && <div className="form-error">{error}</div>}
