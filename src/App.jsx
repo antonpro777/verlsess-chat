@@ -218,6 +218,8 @@ function App() {
       })
       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'messages'},payload=>setMessages(prev=>prev.map(m=>m.id===payload.new.id?{...m,...payload.new}:m)))
       .on('postgres_changes',{event:'INSERT',schema:'public',table:'message_views'},async(payload)=>{const {data:seen}=await supabase.from('profiles').select('id,username,name,avatar_url').eq('id',payload.new.user_id).maybeSingle();if(seen)setViewers(prev=>({...prev,[payload.new.message_id]:[...(prev[payload.new.message_id]||[]).filter(v=>v.user_id!==seen.id),{...seen,user_id:seen.id,viewed_at:payload.new.viewed_at}]}))})
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'profiles'},()=>supabase.from('profiles').select('*',{count:'exact',head:true}).then(({count})=>setTotal(count||0)))
+      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'profiles'},payload=>setMessages(prev=>prev.map(m=>m.user_id===payload.new.id?{...m,username:payload.new.username,display_name:payload.new.name,avatar_url:payload.new.avatar_url}:m)))
       .on('presence',{event:'sync'},()=>{const ids=Object.keys(channel.presenceState());setOnline(ids.length);setOnlineIds(ids)})
       .subscribe(async status=>{if(status==='SUBSCRIBED')await channel.track({online_at:new Date().toISOString()})})
     return()=>{if(channel)supabase.removeChannel(channel)}
