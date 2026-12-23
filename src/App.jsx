@@ -108,7 +108,7 @@ function VoiceMessage({message,own}) {
   </div>
 }
 
-function MessageBubble({message,own,onReply,onSeen,allMessages}) {
+function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShowViewers,showViewers}) {
   const [menu,setMenu]=useState(false)
   useEffect(()=>{if(!own && message.id) onSeen?.(message.id)},[message.id,own])
   const file=message.file_url
@@ -116,7 +116,7 @@ function MessageBubble({message,own,onReply,onSeen,allMessages}) {
   return <div className={`message-row ${own?'mine':'theirs'}`}>
     {!own && <Avatar name={message.username} src={message.avatar_url} size="sm"/>}
     <div className="message-content">
-      {!own && <div className="message-author">{message.username}</div>}
+      {!own && <div className="message-author">{message.display_name||message.username}</div>}
       <div className="bubble-wrap">
         <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
           {message.reply_to && <div className="reply-quote"><span>{replied?.username || 'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
@@ -129,7 +129,7 @@ function MessageBubble({message,own,onReply,onSeen,allMessages}) {
         </div>
         <button className="reply-action" title="Ответить" onClick={()=>onReply(message)}><ArrowLeft size={13}/></button>
       </div>
-      <div className="message-stats"><span><Eye size={12}/>{message.views_count??0}</span><button onClick={()=>onReply(message)}><MessageCircle size={12}/> Ответить</button></div>
+      <div className="message-stats"><button className="views-button" onClick={onShowViewers}><Eye size={12}/>{message.views_count??0}</button><button onClick={()=>onReply(message)}><MessageCircle size={12}/> Ответить</button></div>{showViewers&&<div className="viewers-panel"><b>Просмотрели ({viewers.length})</b>{viewers.length?viewers.map((v,i)=><div key={v.user_id||i}><Avatar src={v.avatar_url} name={v.name||v.username} size="xs"/><span>{v.name||v.username||'Участник'}</span><time>{v.viewed_at?formatTime(v.viewed_at):''}</time></div>):<small>Пока никто не просмотрел</small>}</div>}
     </div>
   </div>
 }
@@ -161,6 +161,11 @@ function App() {
   const [search,setSearch]=useState('')
   const [pickerOpen,setPickerOpen]=useState(false)
   const [lightbox,setLightbox]=useState(null)
+  const [viewers,setViewers]=useState({})
+  const [showViewers,setShowViewers]=useState(null)
+  const [memberResults,setMemberResults]=useState([])
+  const [selectedMember,setSelectedMember]=useState(null)
+  const [theme,setTheme]=useState(()=>localStorage.getItem('vrlss-theme')||'dark')
   const bottomRef=useRef(null)
   const inputRef=useRef(null)
   const fileRef=useRef(null)
@@ -175,6 +180,8 @@ function App() {
   const startY=useRef(0)
   const recordStart=useRef(0)
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
+  useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
+  useEffect(()=>{if(!session||!search.trim()){setMemberResults([]);return}let active=true;const timer=setTimeout(async()=>{const q=search.trim().replace(/^@/,'');if(q.length<2)return;const {data}=await supabase.from('profiles').select('id,name,username,avatar_url,last_seen').or(`username.ilike.%${q}%,name.ilike.%${q}%`).neq('id',session.user.id).limit(8);if(active)setMemberResults(data||[])},220);return()=>{active=false;clearTimeout(timer)}},[search,session])
 
   const notify=useCallback((text)=>{setToast(text);window.setTimeout(()=>setToast(''),2600)},[])
   const handleAuth=(nextSession,isNew=false)=>{setSession(nextSession);if(isNew){setWelcome(true);window.setTimeout(()=>setWelcome(false),2100)}}
@@ -186,19 +193,22 @@ function App() {
       const uid=session.user.id
       const {data:profileData}=await supabase.from('profiles').select('*').eq('id',uid).maybeSingle()
       if(profileData){setProfile(profileData);setProfileName(profileData.username);setDisplayName(profileData.name||'');setTelegramUsername(profileData.telegram_username||'');setAvatarUrl(profileData.avatar_url||'')}
-      const {data}=await supabase.from('messages').select('*, profiles: user_id(username,avatar_url)').order('created_at',{ascending:true}).limit(150)
-      if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',avatar_url:m.profiles?.avatar_url})))
+      const {data}=await supabase.from('messages').select('*, profiles: user_id(username,name,avatar_url)').order('created_at',{ascending:true}).limit(150)
+      if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',display_name:m.profiles?.name||'',avatar_url:m.profiles?.avatar_url})))
+      const {data:seenRows}=await supabase.from('message_views').select('message_id,user_id,viewed_at,profiles:user_id(username,name,avatar_url)').in('message_id',(data||[]).map(m=>m.id))
+      if(seenRows){const grouped={};for(const row of seenRows){(grouped[row.message_id]||= []).push({...row.profiles,user_id:row.user_id,viewed_at:row.viewed_at})}setViewers(grouped)}
       const {count}=await supabase.from('profiles').select('*',{count:'exact',head:true});setTotal(count||0)
     }
     load()
     channel=supabase.channel('vrlss-lobby',{config:{presence:{key:session.user.id}}})
       .on('postgres_changes',{event:'*',schema:'public',table:'messages'},async(payload)=>{
         if(payload.eventType==='INSERT'){
-          const {data}=await supabase.from('messages').select('*, profiles:user_id(username,avatar_url)').eq('id',payload.new.id).single()
-          if(data)setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||'user',avatar_url:data.profiles?.avatar_url}])
+          const {data}=await supabase.from('messages').select('*, profiles:user_id(username,name,avatar_url)').eq('id',payload.new.id).single()
+          if(data)setMessages(prev=>prev.some(m=>m.id===data.id)?prev:[...prev,{...data,username:data.profiles?.username||'user',display_name:data.profiles?.name||'',avatar_url:data.profiles?.avatar_url}])
         }
       })
       .on('postgres_changes',{event:'UPDATE',schema:'public',table:'messages'},payload=>setMessages(prev=>prev.map(m=>m.id===payload.new.id?{...m,...payload.new}:m)))
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'message_views'},async(payload)=>{const {data:seen}=await supabase.from('profiles').select('id,username,name,avatar_url').eq('id',payload.new.user_id).maybeSingle();if(seen)setViewers(prev=>({...prev,[payload.new.message_id]:[...(prev[payload.new.message_id]||[]).filter(v=>v.user_id!==seen.id),{...seen,user_id:seen.id,viewed_at:payload.new.viewed_at}]}))})
       .on('presence',{event:'sync'},()=>setOnline(Object.keys(channel.presenceState()).length))
       .subscribe(async status=>{if(status==='SUBSCRIBED')await channel.track({online_at:new Date().toISOString()})})
     return()=>{if(channel)supabase.removeChannel(channel)}
@@ -208,7 +218,8 @@ function App() {
 
   const markSeen=async(id)=>{
     if(!supabase||!session)return
-    await supabase.from('message_views').upsert({message_id:id,user_id:session.user.id},{onConflict:'message_id,user_id',ignoreDuplicates:true})
+    const {data,error}=await supabase.from('message_views').upsert({message_id:id,user_id:session.user.id},{onConflict:'message_id,user_id',ignoreDuplicates:true}).select('message_id,user_id,viewed_at').maybeSingle()
+    if(!error&&data&&!viewers[id]?.some(v=>v.user_id===session.user.id))setViewers(prev=>({...prev,[id]:[...(prev[id]||[]),{user_id:session.user.id,username, name:displayName,avatar_url:avatarUrl,viewed_at:data.viewed_at}]}))
   }
   const sendMessage=async(content=draft,kind='text',extra={})=>{
     if(!supabase||!session||sending)return
@@ -217,7 +228,7 @@ function App() {
     const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
     const {data,error}=await supabase.from('messages').insert(row).select('*, profiles:user_id(username,avatar_url)').single()
     if(error)notify(error.message)
-    else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
+    else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',display_name:data.profiles?.name||profile?.name||'',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
     setSending(false)
   }
   const uploadAndSend=async(file)=>{
@@ -289,8 +300,8 @@ function App() {
   const handleDrop=(e)=>{e.preventDefault();const f=e.dataTransfer.files?.[0];if(f)uploadAndSend(f)}
   if(!session)return <AuthScreen onAuth={handleAuth}/>
   const username=profile?.username||session.user.user_metadata?.username||'user'
-  const filtered=messages.filter(m=>!search||m.content?.toLowerCase().includes(search.toLowerCase())||m.username?.toLowerCase().includes(search.toLowerCase()))
-  return <main className="app-shell" onDragOver={e=>e.preventDefault()} onDrop={handleDrop}>
+  const filtered=messages.filter(m=>!search||m.content?.toLowerCase().includes(search.toLowerCase())||m.username?.toLowerCase().includes(search.toLowerCase())||m.display_name?.toLowerCase().includes(search.toLowerCase()))
+  return <main className={`app-shell theme-${theme}`} onDragOver={e=>e.preventDefault()} onDrop={handleDrop}>
     {welcome&&<div className="welcome-splash"><div className="welcome-splash-mark"><MessageCircle size={31}/><i/></div><b>Добро пожаловать</b><span>Теперь ты в Vrlss</span></div>}
     <aside className={`sidebar ${mobileMenu?'sidebar-open':''}`}>
       <div className="sidebar-brand"><div className="brand-mark small"><span/><span/><span/></div><b>vrlss</b><button className="plain-icon mobile-only" onClick={()=>setMobileMenu(false)}><X/></button></div>
@@ -305,12 +316,12 @@ function App() {
         <button className="plain-icon mobile-only" onClick={()=>setMobileMenu(true)}><Menu/></button>
         <div className="header-room-icon"><MessageCircle size={19}/><i/></div>
         <div className="header-title"><div className="title-line"><h2>Чат для общения <span>Vrlss</span></h2><span className="live-tag"><i/> LIVE</span></div><div className="header-stats"><span><Users size={12}/>{total} собеседников</span><b>·</b><span className="online-stat">{online} онлайн</span></div></div>
-        <div className="header-actions"><div className="search-box"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск в чате"/></div><button className="plain-icon" onClick={()=>setSettings(true)}><Settings size={18}/></button></div>
+        <div className="header-actions"><div className="search-wrap"><div className="search-box"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск в чате и участниках"/></div>{memberResults.length>0&&<div className="member-search-results">{memberResults.map(member=><button key={member.id} onClick={()=>{setSelectedMember(member);setMemberResults([])}}><Avatar src={member.avatar_url} name={member.name||member.username}/><span><b>{member.name||member.username}</b><small>@{member.username}</small></span></button>)}</div>}</div><button className="plain-icon" onClick={()=>setSettings(true)}><Settings size={18}/></button></div>
       </header>
       <div className="chat-scroll" onClick={()=>setPickerOpen(false)}>
         <div className="day-divider"><span>СЕГОДНЯ</span></div>
         <div className="welcome-note"><div className="welcome-icon"><Sparkles size={16}/></div><div><b>Добро пожаловать в Vrlss</b><p>Здесь начинается новый разговор. Будь собой.</p></div></div>
-        {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen} allMessages={messages}/>)}
+        {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen} allMessages={messages} viewers={viewers[m.id]||[]} onShowViewers={()=>setShowViewers(showViewers===m.id?null:m.id)} showViewers={showViewers===m.id}/>)}
         <div ref={bottomRef}/>
       </div>
       {replyTarget&&<div className="reply-composer"><div><b>Ответ для {replyTarget.username}</b><span>{replyTarget.content||'Голосовое или вложение'}</span></div><button className="plain-icon" onClick={()=>setReply(null)}><X size={17}/></button></div>}
@@ -334,7 +345,8 @@ function App() {
       </footer>
     </section>
     {settings&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSettings(false)}}><section className="profile-modal">
-      <header><div><span className="eyebrow">АККАУНТ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
+      <header><div><span className="eyebrow">НАСТРОЙКИ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
+      <div className="theme-setting"><b>Оформление</b><div><button className={theme==='dark'?'chosen':''} onClick={()=>setTheme('dark')}>Тёмная тема</button><button className={theme==='light'?'chosen':''} onClick={()=>setTheme('light')}>Светлая тема</button></div></div>
       <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop"><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1)}}/></div>
       {avatarFile&&<div className="crop-controls"><span>МАСШТАБ</span><input type="range" min="1" max="2.5" step=".05" value={cropZoom} onChange={e=>setCropZoom(Number(e.target.value))}/><b>{Math.round(cropZoom*100)}%</b></div>}
       <label className="profile-label">Имя<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={40}/></label>
@@ -344,6 +356,7 @@ function App() {
       <button className="primary-button save-profile" onClick={saveProfile} disabled={uploading}>{uploading?'Сохраняем…':'Сохранить изменения'}<Check size={17}/></button>
       <button className="logout-button" onClick={signOut}><LogOut size={16}/> Выйти из аккаунта</button>
     </section></div>}
+    {selectedMember&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedMember(null)}}><section className="member-card"><button className="plain-icon member-close" onClick={()=>setSelectedMember(null)}><X/></button><Avatar src={selectedMember.avatar_url} name={selectedMember.name||selectedMember.username} size="lg"/><h3>{selectedMember.name||selectedMember.username}</h3><p>@{selectedMember.username}</p><small>Участник Vrlss</small></section></div>}
     {toast&&<div className="toast"><CircleHelp size={15}/>{toast}</div>}
     <div className="drop-overlay" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>
   </main>
