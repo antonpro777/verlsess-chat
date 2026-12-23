@@ -22,7 +22,9 @@ function Avatar({src,name='V',size='md',online=false}) {
 
 function AuthScreen({onAuth}) {
   const [mode,setMode] = useState('signup')
+  const [displayName,setDisplayName] = useState('')
   const [username,setUsername] = useState('')
+  const [telegramUsername,setTelegramUsername] = useState('')
   const [password,setPassword] = useState('')
   const [confirm,setConfirm] = useState('')
   const [busy,setBusy] = useState(false)
@@ -34,16 +36,20 @@ function AuthScreen({onAuth}) {
   }),[password])
   const score = Object.values(checks).filter(Boolean).length
   const validName = /^[a-zA-Z0-9_]{3,24}$/.test(username)
+  const cleanTelegram = telegramUsername.trim().replace(/^@/,'')
+  const validTelegram = !cleanTelegram || /^[A-Za-z0-9_]{5,32}$/.test(cleanTelegram)
   const submit = async (e) => {
     e.preventDefault(); setError('')
     if (!isSupabaseConfigured) { setError('Подключение Supabase ещё не настроено.'); return }
-    if (!validName) { setError('Логин: 3–24 символа, латиница, цифры и _.'); return }
+    if (!validName) { setError('Юзернейм: 3–24 символа, латиница, цифры и _.'); return }
+    if (mode==='signup' && !displayName.trim()) { setError('Укажи своё имя.'); return }
+    if (mode==='signup' && !validTelegram) { setError('Telegram username: 5–32 символа, латиница, цифры и _.'); return }
     if (mode==='signup' && (score<5 || password!==confirm)) { setError(password!==confirm?'Пароли не совпадают.':'Придумай более сложный пароль.'); return }
     setBusy(true)
     try {
       const email=internalEmail(username)
       const result = mode==='signup'
-        ? await supabase.auth.signUp({email,password,options:{data:{username:username.toLowerCase()}}})
+        ? await supabase.auth.signUp({email,password,options:{data:{name:displayName.trim(),username:username.toLowerCase(),telegram_username:cleanTelegram}}})
         : await supabase.auth.signInWithPassword({email,password})
       if (result.error) throw result.error
       if (mode==='signup' && !result.data.session) throw new Error('Включено подтверждение email. Для входа по логину отключи Email confirmations в настройках Supabase Auth.')
@@ -58,7 +64,9 @@ function AuthScreen({onAuth}) {
       <div className="auth-orbit"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="orbit-core"><MessageCircle size={31}/><i/></div><span className="orbit-spark spark-one">✦</span><span className="orbit-spark spark-two">✧</span></div>
       <div className="auth-heading"><div className="eyebrow"><Sparkles size={13}/> ОБЩЕНИЕ БЕЗ ГРАНИЦ</div><h1>{mode==='signup'?'Твоё место. Твои люди.':'С возвращением.'}</h1><p>{mode==='signup'?'Создай аккаунт и присоединяйся к разговору.':'Войди, чтобы продолжить общение.'}</p></div>
       <form className="auth-form" onSubmit={submit}>
-        <label>Имя пользователя<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="например, alex_07" maxLength={24}/></label>
+        {mode==='signup' && <label>Имя<input autoComplete="name" value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="Как тебя зовут" maxLength={40}/></label>}
+        <label>Юзернейм<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_07" maxLength={24}/></label>
+        {mode==='signup' && <label>Юзернейм в Telegram <span className="field-hint">Необязательно, можно с @</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} placeholder="например, alex_telegram" maxLength={32}/></label>}
         <label>Пароль<div className="password-field"><input type={showPass?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Введи пароль"/><button type="button" className="plain-icon" onClick={()=>setShowPass(!showPass)}>{showPass?'Скрыть':'Показать'}</button></div></label>
         {mode==='signup' && <>
           <div className="strength"><div className="strength-bars">{[1,2,3,4,5].map(n=><i key={n} className={score>=n?'filled':''}/>)}</div><span>{score<3?'Слабый':score<5?'Неплохой':'Надёжный'} пароль</span></div>
@@ -138,6 +146,8 @@ function App() {
   const [sending,setSending]=useState(false)
   const [settings,setSettings]=useState(false)
   const [profileName,setProfileName]=useState('')
+  const [displayName,setDisplayName]=useState('')
+  const [telegramUsername,setTelegramUsername]=useState('')
   const [avatarUrl,setAvatarUrl]=useState('')
   const [avatarFile,setAvatarFile]=useState(null)
   const [cropZoom,setCropZoom]=useState(1)
@@ -175,7 +185,7 @@ function App() {
     const load=async()=>{
       const uid=session.user.id
       const {data:profileData}=await supabase.from('profiles').select('*').eq('id',uid).maybeSingle()
-      if(profileData){setProfile(profileData);setProfileName(profileData.username);setAvatarUrl(profileData.avatar_url||'')}
+      if(profileData){setProfile(profileData);setProfileName(profileData.username);setDisplayName(profileData.name||'');setTelegramUsername(profileData.telegram_username||'');setAvatarUrl(profileData.avatar_url||'')}
       const {data}=await supabase.from('messages').select('*, profiles: user_id(username,avatar_url)').order('created_at',{ascending:true}).limit(150)
       if(data)setMessages(data.map(m=>({...m,username:m.profiles?.username||'user',avatar_url:m.profiles?.avatar_url})))
       const {count}=await supabase.from('profiles').select('*',{count:'exact',head:true});setTotal(count||0)
@@ -264,12 +274,15 @@ function App() {
   const pointerUp=()=>{if(recording&&!locked)stopRecording(false)}
   const saveProfile=async()=>{
     if(!supabase||!session)return
-    if(!/^[a-zA-Z0-9_]{3,24}$/.test(profileName)){notify('Логин: 3–24 символа, латиница, цифры и _.');return}
+    if(!displayName.trim()){notify('Укажи своё имя.');return}
+    if(!/^[a-zA-Z0-9_]{3,24}$/.test(profileName)){notify('Юзернейм: 3–24 символа, латиница, цифры и _.');return}
+    const cleanTelegram=telegramUsername.trim().replace(/^@/,'')
+    if(cleanTelegram&&!/^[A-Za-z0-9_]{5,32}$/.test(cleanTelegram)){notify('Telegram username: 5–32 символа, латиница, цифры и _.');return}
     setUploading(true)
     let nextAvatar=avatarUrl
     if(avatarFile){const path=`${session.user.id}/avatar-${Date.now()}`;const {error}=await supabase.storage.from('avatars').upload(path,avatarFile,{upsert:true,contentType:avatarFile.type});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
-    const {error}=await supabase.from('profiles').update({username:profileName,avatar_url:nextAvatar}).eq('id',session.user.id)
-    if(error)notify(error.message);else{setProfile({...profile,username:profileName,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
+    const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName,telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
+    if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName,telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
     setUploading(false)
   }
   const signOut=async()=>{await supabase?.auth.signOut();setSession(null);setProfile(null)}
@@ -324,7 +337,9 @@ function App() {
       <header><div><span className="eyebrow">АККАУНТ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
       <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop"><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1)}}/></div>
       {avatarFile&&<div className="crop-controls"><span>МАСШТАБ</span><input type="range" min="1" max="2.5" step=".05" value={cropZoom} onChange={e=>setCropZoom(Number(e.target.value))}/><b>{Math.round(cropZoom*100)}%</b></div>}
-      <label className="profile-label">Имя пользователя<input value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={24}/></label>
+      <label className="profile-label">Имя<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={40}/></label>
+      <label className="profile-label">Юзернейм<input value={profileName} onChange={e=>setProfileName(e.target.value.replace(/[^a-zA-Z0-9_]/g,''))} maxLength={24}/></label>
+      <label className="profile-label">Юзернейм в Telegram <span className="field-hint">Можно оставить пустым</span><input value={telegramUsername} onChange={e=>setTelegramUsername(e.target.value.replace(/^@/,'').replace(/[^a-zA-Z0-9_]/g,''))} maxLength={32} placeholder="telegram_username"/></label>
       <div className="profile-id"><span>Идентификатор</span><code>{session.user.id.slice(0,8)}…</code></div>
       <button className="primary-button save-profile" onClick={saveProfile} disabled={uploading}>{uploading?'Сохраняем…':'Сохранить изменения'}<Check size={17}/></button>
       <button className="logout-button" onClick={signOut}><LogOut size={16}/> Выйти из аккаунта</button>
