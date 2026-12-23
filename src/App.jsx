@@ -109,11 +109,11 @@ function VoiceMessage({message,own}) {
 }
 
 function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShowViewers,showViewers}) {
-  const [menu,setMenu]=useState(false)
-  useEffect(()=>{if(!own && message.id) onSeen?.(message.id)},[message.id,own])
+  const messageRef=useRef(null)
+  useEffect(()=>{if(own||!message.id||!messageRef.current)return;const node=messageRef.current;const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting&&entry.intersectionRatio>=.6)){onSeen?.(message.id);observer.disconnect()}},{threshold:[.6]});observer.observe(node);return()=>observer.disconnect()},[message.id,own,onSeen])
   const file=message.file_url
   const replied=message.reply_to ? allMessages.find(item=>item.id===message.reply_to) : null
-  return <div className={`message-row ${own?'mine':'theirs'}`}>
+  return <div ref={messageRef} className={`message-row ${own?'mine':'theirs'}`}>
     {!own && <Avatar name={message.username} src={message.avatar_url} size="sm"/>}
     <div className="message-content">
       {!own && <div className="message-author">{message.display_name||message.username}</div>}
@@ -121,7 +121,7 @@ function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShow
         <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
           {message.reply_to && <div className="reply-quote"><span>{replied?.username || 'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
           {message.kind==='voice' ? <VoiceMessage message={message} own={own}/> :
-            message.kind==='image' ? <a href={file} target="_blank" rel="noreferrer" className="image-attachment"><img src={file} alt={message.file_name||'Изображение'}/></a> :
+            message.kind==='image' ? <a href={file} target="_blank" rel="noreferrer" className="image-attachment" onClick={e=>{e.preventDefault();window.dispatchEvent(new CustomEvent('vrlss:lightbox',{detail:file}))}}><img src={file} alt={message.file_name||'Изображение'}/></a> :
             message.kind==='video' ? <video className="video-attachment" src={file} controls/> :
             message.kind==='file' ? <a className="file-attachment" href={file} download={message.file_name}><span className="file-icon"><File size={18}/></span><span><b>{message.file_name||'Файл'}</b><small>{prettySize(message.file_size)}</small></span><Download size={16}/></a> :
             <p className="message-text">{message.content}</p>}
@@ -151,6 +151,8 @@ function App() {
   const [avatarUrl,setAvatarUrl]=useState('')
   const [avatarFile,setAvatarFile]=useState(null)
   const [cropZoom,setCropZoom]=useState(1)
+  const [cropOffset,setCropOffset]=useState({x:50,y:50})
+  const cropDrag=useRef(null)
   const [uploading,setUploading]=useState(false)
   const [recording,setRecording]=useState(false)
   const [locked,setLocked]=useState(false)
@@ -181,6 +183,7 @@ function App() {
   const recordStart=useRef(0)
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
   useEffect(()=>{localStorage.setItem('vrlss-theme',theme)},[theme])
+  useEffect(()=>{const open=e=>setLightbox(e.detail);window.addEventListener('vrlss:lightbox',open);return()=>window.removeEventListener('vrlss:lightbox',open)},[])
   useEffect(()=>{if(!session||!search.trim()){setMemberResults([]);return}let active=true;const timer=setTimeout(async()=>{const q=search.trim().replace(/^@/,'');if(q.length<2)return;const {data}=await supabase.from('profiles').select('id,name,username,avatar_url,last_seen').or(`username.ilike.%${q}%,name.ilike.%${q}%`).neq('id',session.user.id).limit(8);if(active)setMemberResults(data||[])},220);return()=>{active=false;clearTimeout(timer)}},[search,session])
 
   const notify=useCallback((text)=>{setToast(text);window.setTimeout(()=>setToast(''),2600)},[])
@@ -226,7 +229,7 @@ function App() {
     if(kind==='text'&&!content.trim())return
     setSending(true)
     const row={user_id:session.user.id,content:kind==='text'?content.trim():null,kind,reply_to:replyTarget?.id||null,...extra}
-    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles:user_id(username,avatar_url)').single()
+    const {data,error}=await supabase.from('messages').insert(row).select('*, profiles:user_id(username,name,avatar_url)').single()
     if(error)notify(error.message)
     else {setMessages(prev=>[...prev,{...data,username:data.profiles?.username||profile?.username||'user',display_name:data.profiles?.name||profile?.name||'',avatar_url:data.profiles?.avatar_url||avatarUrl}]);setDraft('');setReply(null);setPickerOpen(false)}
     setSending(false)
@@ -292,8 +295,8 @@ function App() {
     setUploading(true)
     let nextAvatar=avatarUrl
     if(avatarFile){const path=`${session.user.id}/avatar-${Date.now()}`;const {error}=await supabase.storage.from('avatars').upload(path,avatarFile,{upsert:true,contentType:avatarFile.type});if(error){notify(error.message);setUploading(false);return}nextAvatar=supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl}
-    const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName,telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
-    if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName,telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
+    const {error}=await supabase.from('profiles').update({name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar}).eq('id',session.user.id)
+    if(error)notify(error.message);else{setProfile({...profile,name:displayName.trim(),username:profileName.toLowerCase(),telegram_username:cleanTelegram||null,avatar_url:nextAvatar});setAvatarUrl(nextAvatar);setAvatarFile(null);setSettings(false);notify('Профиль обновлён.')}
     setUploading(false)
   }
   const signOut=async()=>{await supabase?.auth.signOut();setSession(null);setProfile(null)}
@@ -347,7 +350,7 @@ function App() {
     {settings&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSettings(false)}}><section className="profile-modal">
       <header><div><span className="eyebrow">НАСТРОЙКИ</span><h2>Мой профиль</h2></div><button className="plain-icon" onClick={()=>setSettings(false)}><X/></button></header>
       <div className="theme-setting"><b>Оформление</b><div><button className={theme==='dark'?'chosen':''} onClick={()=>setTheme('dark')}>Тёмная тема</button><button className={theme==='light'?'chosen':''} onClick={()=>setTheme('light')}>Светлая тема</button></div></div>
-      <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop"><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1)}}/></div>
+      <div className="avatar-editor"><div className="avatar-preview"><div className="avatar-crop" onPointerDown={e=>{cropDrag.current={x:e.clientX,y:e.clientY,offset:{...cropOffset}};e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e=>{if(!cropDrag.current)return;setCropOffset({x:Math.max(0,Math.min(100,cropDrag.current.offset.x+(e.clientX-cropDrag.current.x)*.8)),y:Math.max(0,Math.min(100,cropDrag.current.offset.y+(e.clientY-cropDrag.current.y)*.8))})}} onPointerUp={()=>{cropDrag.current=null}}><img src={avatarFile?URL.createObjectURL(avatarFile):avatarUrl||''} style={{transform:`scale(${cropZoom})`,objectPosition:`${cropOffset.x}% ${cropOffset.y}%`}} onError={e=>e.currentTarget.style.display='none'} alt=""/>{!avatarUrl&&!avatarFile&&<span>{initials(username)}</span>}</div><button className="camera-button" onClick={()=>avatarRef.current?.click()}><Camera size={16}/></button></div><div><b>Фотография профиля</b><p>Выбери фото и настрой кадрирование.</p></div><input ref={avatarRef} type="file" accept="image/*" hidden onChange={e=>{setAvatarFile(e.target.files?.[0]||null);setCropZoom(1);setCropOffset({x:50,y:50})}}/></div>
       {avatarFile&&<div className="crop-controls"><span>МАСШТАБ</span><input type="range" min="1" max="2.5" step=".05" value={cropZoom} onChange={e=>setCropZoom(Number(e.target.value))}/><b>{Math.round(cropZoom*100)}%</b></div>}
       <label className="profile-label">Имя<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={40}/></label>
       <label className="profile-label">Юзернейм<input value={profileName} onChange={e=>setProfileName(e.target.value.replace(/[^a-zA-Z0-9_]/g,''))} maxLength={24}/></label>
@@ -356,6 +359,7 @@ function App() {
       <button className="primary-button save-profile" onClick={saveProfile} disabled={uploading}>{uploading?'Сохраняем…':'Сохранить изменения'}<Check size={17}/></button>
       <button className="logout-button" onClick={signOut}><LogOut size={16}/> Выйти из аккаунта</button>
     </section></div>}
+    {lightbox&&<div className="image-lightbox" onClick={()=>setLightbox(null)}><button className="plain-icon" onClick={()=>setLightbox(null)}><X/></button><img src={lightbox} alt="Просмотр изображения"/></div>}
     {selectedMember&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelectedMember(null)}}><section className="member-card"><button className="plain-icon member-close" onClick={()=>setSelectedMember(null)}><X/></button><Avatar src={selectedMember.avatar_url} name={selectedMember.name||selectedMember.username} size="lg"/><h3>{selectedMember.name||selectedMember.username}</h3><p>@{selectedMember.username}</p><small>Участник Vrlss</small></section></div>}
     {toast&&<div className="toast"><CircleHelp size={15}/>{toast}</div>}
     <div className="drop-overlay" aria-hidden="true"><Upload size={30}/><b>Отпусти, чтобы отправить файл</b></div>
