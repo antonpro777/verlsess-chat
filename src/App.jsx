@@ -47,7 +47,7 @@ function AuthScreen({onAuth}) {
         : await supabase.auth.signInWithPassword({email,password})
       if (result.error) throw result.error
       if (mode==='signup' && !result.data.session) throw new Error('Включено подтверждение email. Для входа по логину отключи Email confirmations в настройках Supabase Auth.')
-      if (result.data.session) onAuth(result.data.session)
+      if (result.data.session) onAuth(result.data.session,mode==='signup')
     } catch(err) { setError(err.message || 'Не удалось выполнить вход.') }
     finally { setBusy(false) }
   }
@@ -128,6 +128,7 @@ function MessageBubble({message,own,onReply,onSeen,allMessages}) {
 
 function App() {
   const [session,setSession]=useState(null)
+  const [welcome,setWelcome]=useState(false)
   const [profile,setProfile]=useState(null)
   const [messages,setMessages]=useState([])
   const [online,setOnline]=useState(0)
@@ -166,6 +167,7 @@ function App() {
   const replyTarget=useMemo(()=>reply?messages.find(m=>m.id===reply.id)||reply:null,[reply,messages])
 
   const notify=useCallback((text)=>{setToast(text);window.setTimeout(()=>setToast(''),2600)},[])
+  const handleAuth=(nextSession,isNew=false)=>{setSession(nextSession);if(isNew){setWelcome(true);window.setTimeout(()=>setWelcome(false),2100)}}
   useEffect(()=>{if(!supabase)return;supabase.auth.getSession().then(({data})=>setSession(data.session));const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,s)=>setSession(s));return()=>subscription.unsubscribe()},[])
   useEffect(()=>{
     if(!session||!supabase)return
@@ -272,10 +274,11 @@ function App() {
   }
   const signOut=async()=>{await supabase?.auth.signOut();setSession(null);setProfile(null)}
   const handleDrop=(e)=>{e.preventDefault();const f=e.dataTransfer.files?.[0];if(f)uploadAndSend(f)}
-  if(!session)return <AuthScreen onAuth={setSession}/>
+  if(!session)return <AuthScreen onAuth={handleAuth}/>
   const username=profile?.username||session.user.user_metadata?.username||'user'
   const filtered=messages.filter(m=>!search||m.content?.toLowerCase().includes(search.toLowerCase())||m.username?.toLowerCase().includes(search.toLowerCase()))
   return <main className="app-shell" onDragOver={e=>e.preventDefault()} onDrop={handleDrop}>
+    {welcome&&<div className="welcome-splash"><div className="welcome-splash-mark"><MessageCircle size={31}/><i/></div><b>Добро пожаловать</b><span>Теперь ты в Vrlss</span></div>}
     <aside className={`sidebar ${mobileMenu?'sidebar-open':''}`}>
       <div className="sidebar-brand"><div className="brand-mark small"><span/><span/><span/></div><b>vrlss</b><button className="plain-icon mobile-only" onClick={()=>setMobileMenu(false)}><X/></button></div>
       <div className="sidebar-caption">ОБЩЕНИЕ</div>
