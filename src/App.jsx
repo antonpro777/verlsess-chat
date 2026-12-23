@@ -121,7 +121,7 @@ function MessageBubble({message,own,onReply,onSeen,allMessages,viewers=[],onShow
       <div className="message-author">{message.display_name||message.username}</div>
       <div className="bubble-wrap">
         <div className={`message-bubble ${own?'bubble-own':''} ${message.kind==='voice'?'bubble-voice':''}`}>
-          {message.reply_to && <div className="reply-quote"><span>{replied?.username || 'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
+          {message.reply_to && <div className="reply-quote"><span>{replied?.display_name||replied?.username||'Ответ'}</span><p>{replied?.content || (replied?.kind==='voice'?'Голосовое сообщение':replied?.file_name||'Вложение')}</p></div>}
           {message.kind==='voice' ? <VoiceMessage message={message} own={own}/> :
             message.kind==='image' ? <a href={file} target="_blank" rel="noreferrer" className="image-attachment" onClick={e=>{e.preventDefault();window.dispatchEvent(new CustomEvent('vrlss:lightbox',{detail:file}))}}><img src={file} alt={message.file_name||'Изображение'}/></a> :
             message.kind==='video' ? <video className="video-attachment" src={file} controls/> :
@@ -338,7 +338,7 @@ function App() {
         {filtered.map(m=><MessageBubble key={m.id} message={m} own={m.user_id===session.user.id} onReply={setReply} onSeen={markSeen} allMessages={messages} viewers={viewers[m.id]||[]} onShowViewers={()=>setShowViewers(showViewers===m.id?null:m.id)} showViewers={showViewers===m.id}/>)}
         <div ref={bottomRef}/>
       </div>
-      {replyTarget&&<div className="reply-composer"><div><b>Ответ для {replyTarget.username}</b><span>{replyTarget.content||'Голосовое или вложение'}</span></div><button className="plain-icon" onClick={()=>setReply(null)}><X size={17}/></button></div>}
+      {replyTarget&&<div className="reply-composer"><div><b>Ответ для {replyTarget.display_name||replyTarget.username}</b><span>{replyTarget.content||'Голосовое или вложение'}</span></div><button className="plain-icon" onClick={()=>setReply(null)}><X size={17}/></button></div>}
       <footer className="composer-area">
         {recording ? <div className={`recording-bar ${locked?'record-locked':''}`}>
           <button className="record-cancel" onClick={()=>stopRecording(true)}><X size={18}/></button>
