@@ -251,14 +251,17 @@ function App() {
   const uploadAndSend=async(file)=>{
     if(!file||!supabase||!session)return
     if(file.size>50*1024*1024){notify('Файл больше 50 МБ.');return}
-    const path=`${session.user.id}/${Date.now()}-${file.name.replace(/[^\w.-]/g,'_')}`
+    const safeName=file.name.replace(/[^\\w.-]/g,'_')||'upload'
+    const path=`${session.user.id}/${Date.now()}-${safeName}`
     setUploading(true)
-    const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false})
-    if(error){notify(error.message);setUploading(false);return}
-    const {data:publicData}=supabase.storage.from('chat-files').getPublicUrl(path)
-    const kind=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file'
-    await sendMessage('',kind,{file_url:publicData.publicUrl,file_name:file.name,file_size:file.size})
-    setUploading(false)
+    try{
+      const {error}=await supabase.storage.from('chat-files').upload(path,file,{upsert:false,contentType:file.type||undefined})
+      if(error)throw error
+      const {data:publicData}=supabase.storage.from('chat-files').getPublicUrl(path)
+      const kind=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file'
+      await sendMessage('',kind,{file_url:publicData.publicUrl,file_name:file.name,file_size:file.size})
+    }catch(error){notify(error?.message||'Не удалось загрузить файл.')}
+    finally{setUploading(false)}
   }
   const startRecording=async()=>{
     if(!supabase||!session){notify('Сначала подключи аккаунт.');return}
